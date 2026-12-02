@@ -49,8 +49,9 @@ graphify-out/
 .expo/
 
 # --- Not pushed to GitHub (kept locally) ---
-# documentation / notes
+# documentation / notes (README stays)
 *.md
+!/README.md
 # demos, videos, unrelated assets
 demo-video/
 lola_hands/
@@ -66,6 +67,5 @@ bettinglog-rn/supabase/.temp/
 # demo data / dev-only scripts
 bettinglog-rn/fhir-payload.json
 bettinglog-rn/scripts/fhir-demo.ps1
-bettinglog-rn/supabase/dev-seed-user.sql
 # docs and exports
 docs/
