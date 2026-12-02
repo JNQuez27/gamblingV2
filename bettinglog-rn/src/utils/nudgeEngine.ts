@@ -16,21 +16,24 @@ export interface NudgeContext {
   source: 'app' | 'website';
   spendingSummary: SpendingSummary | null;
   streak: number;
+  baseBet?: number | null; // the user's usual bet per sitting (Settings → Usual bet)
 }
 
 // Rotates so back-to-back detections don't read identically.
 let rotation = 0;
 
 export function buildGamblingNudge(ctx: NudgeContext): { title: string; body: string } {
-  const cost = PAGCOR_REFERENCE_BETS.averageSessionSpend;
-  const opened = ctx.source === 'website' ? `${ctx.appName}` : `${ctx.appName}`;
+  // The user's own base amount when they've given one, else a general PH figure.
+  const own = !!ctx.baseBet && ctx.baseBet > 0;
+  const cost = own ? ctx.baseBet! : PAGCOR_REFERENCE_BETS.averageSessionSpend;
+  const opened = ctx.appName;
 
   // Candidate lines - only include the streak/limit ones when we have the data,
   // so the message always says something true.
   const candidates: { title: string; body: string }[] = [
     {
       title: 'Quick pause 🌿',
-      body: `About to open ${opened}? A session is usually about ${peso(cost)} - ${opportunityCost(cost)}. The urge fades in ~10 minutes. Your call.`,
+      body: `About to open ${opened}? ${own ? 'Your usual sitting' : 'A session'} is about ${opportunityCost(cost)}. The urge fades in ~10 minutes. Your call.`,
     },
     {
       title: 'One breath first 🫧',
@@ -41,6 +44,13 @@ export function buildGamblingNudge(ctx: NudgeContext): { title: string; body: st
       body: `${peso(cost)} skipped today is ${peso(cost * 30)} in a month. ${opened} can wait - you can close it right now.`,
     },
   ];
+
+  if (own) {
+    candidates.push({
+      title: 'Roughly how much this time? 🤔',
+      body: `About to bet your usual ${peso(cost)} on ${opened}? That's ${opportunityCost(cost).replace(/^₱[\d,]+ ≈ /, '')}. You can still close it.`,
+    });
+  }
 
   if (ctx.streak > 0) {
     candidates.push({

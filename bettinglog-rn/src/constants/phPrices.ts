@@ -1,6 +1,6 @@
 // Philippine peso reference prices - the single source of truth for every
 // opportunity-cost computation in the app (home "what's the bet really worth?",
-// math-engine notifications, consultation replies).
+// math-engine notifications).
 //
 // Two groups:
 //   1. PAGCOR_REFERENCE_BETS - typical stake sizes on PAGCOR-regulated products

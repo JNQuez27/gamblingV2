@@ -4,19 +4,25 @@ import {
   Text,
   ScrollView,
   TouchableOpacity,
+  Pressable,
   TextInput,
   StyleSheet,
   Animated,
   Easing,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path } from 'react-native-svg';
 import { Colors } from '@/constants/colors';
+import { MOOD_COLOR } from '@/constants/moods';
 import JourneyMap from '@/components/diary/JourneyMap';
+import ExpandableText from '@/components/ui/ExpandableText';
+import MoodPicker, { MOODS } from '@/components/ui/MoodPicker';
 import { useAppContext } from '@/hooks/useAppContext';
-import { daysBetween } from '@/utils/date';
+import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { daysBetween, clockTime, weekdayMonthDay } from '@/utils/date';
 import { isSlipNote } from '@/utils/diary';
 import type { DiaryEntry } from '@/types/diary';
 import {
@@ -24,40 +30,23 @@ import {
   IconSprout,
   IconPencil,
   IconPlus,
-  IconFaceGreat,
-  IconFaceGood,
   IconFaceOkay,
   IconFaceLow,
-  IconFaceStruggling,
-  IconFaceTempted,
 } from '@/components/ui/icons';
 
 type MoodIcon = React.ComponentType<{ size?: number; color?: string }>;
 
-// Same set and order as the Home Daily Check-in, so moods mean the same thing
-// everywhere.
-const MOOD_ICONS: MoodIcon[] = [IconFaceGreat, IconFaceGood, IconFaceOkay, IconFaceStruggling, IconFaceTempted];
-const MOOD_LABELS = ['Great', 'Good', 'Okay', 'Struggling', 'Tempted'];
-// Icon lights up in these colours when picked (matches the Home check-in).
-const MOOD_COLORS = ['#e0913a', Colors.secondaryDark, Colors.primaryDark, '#cf5b57', '#9b6bd1'];
-
-// Icon + accent for any mood label we might have stored - the diary compose
-// uses one set, the home Daily Check-in another, so we map both here with a
-// neutral fallback for anything unrecognized.
-const MOOD_META: Record<string, { Icon: MoodIcon; accent: string; tint: string }> = {
-  Struggling: { Icon: IconFaceStruggling, accent: '#c0625f', tint: '#dfa8a8' },
-  Low: { Icon: IconFaceLow, accent: '#c78a2a', tint: '#e8c9a0' },
-  Neutral: { Icon: IconFaceOkay, accent: '#8494a8', tint: '#cbd5e1' },
-  Okay: { Icon: IconFaceOkay, accent: '#8494a8', tint: '#cbd5e1' },
-  Good: { Icon: IconFaceGood, accent: '#4f9a74', tint: '#b5d6c3' },
-  Great: { Icon: IconFaceGreat, accent: '#3f8f68', tint: '#7ab89a' },
-  Tempted: { Icon: IconFaceTempted, accent: '#c05f8a', tint: '#e0a8c0' },
+// Icon for any mood label we might have stored (incl. legacy "Low"/"Neutral").
+const MOOD_ICON: Record<string, MoodIcon> = {
+  ...Object.fromEntries(MOODS.map((m) => [m.label, m.Icon])),
+  Low: IconFaceLow,
+  Neutral: IconFaceOkay,
 };
-const MOOD_FALLBACK = { Icon: IconPencil, accent: Colors.primaryDark, tint: Colors.primaryLight };
-const moodMeta = (label: string) => MOOD_META[label] ?? MOOD_FALLBACK;
+const moodMeta = (label: string) =>
+  MOOD_COLOR[label]
+    ? { Icon: MOOD_ICON[label] ?? IconPencil, accent: MOOD_COLOR[label] }
+    : { Icon: IconPencil, accent: Colors.primaryDark };
 
-// react-native-web falls back to the JS driver anyway; skip the warning.
-const USE_NATIVE = Platform.OS !== 'web';
 
 // Serif body gives the notes a warm, handwritten-journal feel (Soft UI /
 // wellness direction). RN maps 'serif' to Noto Serif on Android; Georgia on iOS.
@@ -65,11 +54,7 @@ const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
 // Just the clock time, e.g. "9:41 AM" - the day is shown as a group header now.
 function timeOf(entry: DiaryEntry): string {
-  return new Date(entry.createdAt || entry.date).toLocaleTimeString('en-PH', {
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  });
+  return clockTime(new Date(entry.createdAt || entry.date));
 }
 
 // "Today" / "Yesterday" / "Wednesday, July 9" - the date-group header label.
@@ -80,18 +65,18 @@ function dayLabelOf(entry: DiaryEntry): string {
   yesterday.setDate(yesterday.getDate() - 1);
   if (d.toDateString() === today.toDateString()) return 'Today';
   if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  return d.toLocaleDateString('en-PH', { weekday: 'long', month: 'long', day: 'numeric' });
+  return weekdayMonthDay(d);
 }
 
 // One diary note, styled as a warm paper card with a mood avatar and serif body.
 // Eases in with a small staggered rise so the feed feels alive, not static.
-function EntryItem({ entry, index }: { entry: DiaryEntry; index: number }) {
+const EntryItem = React.memo(function EntryItem({ entry, index }: { entry: DiaryEntry; index: number }) {
   const meta = moodMeta(entry.mood);
   const v = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     Animated.sequence([
       Animated.delay(Math.min(index, 8) * 55),
-      Animated.spring(v, { toValue: 1, friction: 8, tension: 80, useNativeDriver: USE_NATIVE }),
+      Animated.spring(v, { toValue: 1, friction: 8, tension: 80, useNativeDriver: true }),
     ]).start();
   }, []);
   return (
@@ -105,7 +90,7 @@ function EntryItem({ entry, index }: { entry: DiaryEntry; index: number }) {
       }}
     >
       <View style={styles.paperCard}>
-        <View style={[styles.moodAvatar, { backgroundColor: meta.tint + '33' }]}>
+        <View style={[styles.moodAvatar, { backgroundColor: meta.accent + '24' }]}>
           <meta.Icon size={22} color={meta.accent} />
         </View>
         <View style={{ flex: 1 }}>
@@ -116,12 +101,12 @@ function EntryItem({ entry, index }: { entry: DiaryEntry; index: number }) {
             </View>
             <Text style={styles.paperTime}>{timeOf(entry)}</Text>
           </View>
-          <Text style={styles.paperNote}>{entry.note}</Text>
+          <ExpandableText text={entry.note} style={styles.paperNote} />
         </View>
       </View>
     </Animated.View>
   );
-}
+});
 
 export default function DiaryScreen() {
   const { diaryEntries, addDiaryEntry, streak } = useAppContext();
@@ -171,8 +156,18 @@ export default function DiaryScreen() {
     return Math.max(best, streak);
   }, [diaryEntries, streak]);
 
-  const viewAnim = useRef(new Animated.Value(1)).current;
+  const { width: W } = useWindowDimensions();
+  const reduced = useReducedMotion();
+  // Pager scroll offset (0 = Journey Map, W = Diary Notes). The toggle's pill
+  // tracks it, so it follows the finger while swiping.
+  const pagerRef = useRef<ScrollView>(null);
+  const scrollX = useRef(new Animated.Value(0)).current;
   const composeAnim = useRef(new Animated.Value(0)).current;
+  const fabVis = useRef(new Animated.Value(1)).current;
+  const fabPress = useRef(new Animated.Value(0)).current;
+  const ripple = useRef(new Animated.Value(0)).current;
+  const [trackW, setTrackW] = useState(0);
+  const [sheetOpen, setSheetOpen] = useState(false);
 
   // Compose card gently eases in when opened.
   useEffect(() => {
@@ -180,28 +175,51 @@ export default function DiaryScreen() {
       toValue: showCompose ? 1 : 0,
       duration: 220,
       easing: Easing.out(Easing.ease),
-      useNativeDriver: USE_NATIVE,
+      useNativeDriver: true,
     }).start();
   }, [showCompose]);
 
-  // Soft cross-fade between the map and notes views.
+  // Toggle tap: slide the pager to the chosen page.
   const switchView = (next: 'map' | 'notes') => {
     if (next === view) return;
-    Animated.timing(viewAnim, {
-      toValue: 0,
-      duration: 120,
-      easing: Easing.in(Easing.ease),
-      useNativeDriver: USE_NATIVE,
-    }).start(() => {
-      setView(next);
-      Animated.timing(viewAnim, {
-        toValue: 1,
-        duration: 240,
-        easing: Easing.out(Easing.ease),
-        useNativeDriver: USE_NATIVE,
-      }).start();
-    });
+    setView(next);
+    pagerRef.current?.scrollTo({ x: next === 'notes' ? W : 0, animated: !reduced });
   };
+
+  // While a Journey Map card is open the pencil steps aside, so the card is
+  // never covered by it. Exit is faster than entry.
+  const fabHidden = sheetOpen && view === 'map';
+  useEffect(() => {
+    Animated.timing(fabVis, {
+      toValue: fabHidden ? 0 : 1,
+      duration: fabHidden ? 150 : 220,
+      easing: fabHidden ? Easing.in(Easing.cubic) : Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [fabHidden]);
+
+  // Pencil: a ripple ring keeps spreading outward to invite a new entry.
+  useEffect(() => {
+    if (reduced) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(ripple, { toValue: 1, duration: 1400, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+        Animated.delay(500),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [reduced]);
+
+  // Pencil press: a quick squeeze.
+  const onFabPressIn = () => {
+    Animated.timing(fabPress, { toValue: 1, duration: 100, useNativeDriver: true }).start();
+  };
+  const onFabPressOut = () => {
+    Animated.timing(fabPress, { toValue: 0, duration: 140, useNativeDriver: true }).start();
+  };
+
+  const pillW = trackW > 0 ? (trackW - 8) / 2 : 0;
 
   // The floating button jumps to the notes view and opens the composer.
   const openCompose = () => {
@@ -215,7 +233,7 @@ export default function DiaryScreen() {
     if (!entryText.trim() || saving) return;
     setSaving(true);
     try {
-      const mood = selectedMood !== null ? MOOD_LABELS[selectedMood] : 'Okay';
+      const mood = selectedMood !== null ? MOODS[selectedMood].label : 'Okay';
       await addDiaryEntry(mood, entryText.trim());
       setShowCompose(false);
       setEntryText('');
@@ -235,19 +253,32 @@ export default function DiaryScreen() {
               <Text style={styles.title}>My Diary</Text>
               <Text style={styles.subtitle}>Your private reflection space</Text>
             </View>
-            <View style={styles.streakPill} accessibilityLabel={`Best streak: ${bestStreak} days`}>
-              <IconFlame size={14} color="#d99a3a" />
-              <Text style={styles.streakPillText}>{bestStreak}</Text>
-              <Text style={styles.streakPillBest}>BEST</Text>
+            {/* A plain stat, not a button - no box, no press affordance. */}
+            <View style={styles.streakStat} accessible accessibilityLabel={`Best streak: ${bestStreak} days`}>
+              <View style={styles.streakRow}>
+                <IconFlame size={16} color="#d99a3a" />
+                <Text style={styles.streakNum}>{bestStreak}</Text>
+              </View>
+              <Text style={styles.streakCaption}>best streak</Text>
             </View>
           </View>
         </LinearGradient>
 
-        {/* Journey Map / Diary Notes toggle */}
+        {/* Journey Map / Diary Notes toggle - the white pill slides with the page */}
         <View style={styles.viewToggleRow}>
+          <View style={styles.toggleTrack} onLayout={(e) => setTrackW(e.nativeEvent.layout.width)}>
+          {pillW > 0 && (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.togglePill,
+                { width: pillW, transform: [{ translateX: scrollX.interpolate({ inputRange: [0, W], outputRange: [0, pillW + 8], extrapolate: 'clamp' }) }] },
+              ]}
+            />
+          )}
           <TouchableOpacity
             onPress={() => switchView('map')}
-            style={[styles.viewToggleBtn, view === 'map' && styles.viewToggleBtnActive]}
+            style={styles.viewToggleBtn}
             activeOpacity={0.8}
             accessibilityRole="tab"
             accessibilityState={{ selected: view === 'map' }}
@@ -262,7 +293,7 @@ export default function DiaryScreen() {
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => switchView('notes')}
-            style={[styles.viewToggleBtn, view === 'notes' && styles.viewToggleBtnActive]}
+            style={styles.viewToggleBtn}
             activeOpacity={0.8}
             accessibilityRole="tab"
             accessibilityState={{ selected: view === 'notes' }}
@@ -274,18 +305,24 @@ export default function DiaryScreen() {
             </Svg>
             <Text style={[styles.viewToggleText, view === 'notes' && styles.viewToggleTextActive]}>Diary Notes</Text>
           </TouchableOpacity>
+          </View>
         </View>
 
-        <Animated.View
-          style={{
-            flex: 1,
-            opacity: viewAnim,
-            transform: [{ translateY: viewAnim.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
-          }}
+        {/* Two pages side by side: swipe left/right, or tap the toggle. */}
+        <Animated.ScrollView
+          ref={pagerRef}
+          horizontal
+          pagingEnabled
+          showsHorizontalScrollIndicator={false}
+          scrollEventThrottle={16}
+          onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], { useNativeDriver: true })}
+          onMomentumScrollEnd={(e) => setView(e.nativeEvent.contentOffset.x > W / 2 ? 'notes' : 'map')}
+          style={styles.pager}
         >
-        {view === 'map' ? (
-          <JourneyMap />
-        ) : (
+        <View style={{ width: W }} importantForAccessibility={view === 'map' ? 'auto' : 'no-hide-descendants'}>
+          <JourneyMap onSheetChange={setSheetOpen} active={view === 'map'} />
+        </View>
+        <View style={{ width: W }} importantForAccessibility={view === 'notes' ? 'auto' : 'no-hide-descendants'}>
         <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
           {/* Compose panel */}
           {showCompose && (
@@ -301,22 +338,7 @@ export default function DiaryScreen() {
               <Text style={styles.composeTitle}>How are you feeling?</Text>
 
               {/* Mood selector */}
-              <View style={styles.moodRow}>
-                {MOOD_ICONS.map((MoodFace, i) => (
-                  <TouchableOpacity
-                    key={i}
-                    onPress={() => setSelectedMood(i)}
-                    style={[styles.moodBtn, selectedMood === i && styles.moodBtnActive]}
-                    activeOpacity={0.7}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: selectedMood === i }}
-                    accessibilityLabel={`Mood: ${MOOD_LABELS[i]}`}
-                  >
-                    <MoodFace size={22} color={selectedMood === i ? MOOD_COLORS[i] : Colors.textLight} />
-                    <Text style={styles.moodLabel}>{MOOD_LABELS[i]}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+              <MoodPicker value={selectedMood} onChange={setSelectedMood} style={{ marginBottom: 16 }} />
 
               <TextInput
                 style={styles.textarea}
@@ -399,41 +421,49 @@ export default function DiaryScreen() {
             ))
           )}
         </ScrollView>
-        )}
-
           {/* Soft edge fades on the scrollable notes list */}
-          {view === 'notes' && (
-            <>
-              <LinearGradient
-                pointerEvents="none"
-                colors={[Colors.bg, 'rgba(240,244,248,0)']}
-                style={styles.fadeTop}
-              />
-              <LinearGradient
-                pointerEvents="none"
-                colors={['rgba(240,244,248,0)', Colors.bg]}
-                style={styles.fadeBottom}
-              />
-            </>
-          )}
-        </Animated.View>
+          <LinearGradient pointerEvents="none" colors={[Colors.bg, 'rgba(240,244,248,0)']} style={styles.fadeTop} />
+          <LinearGradient pointerEvents="none" colors={['rgba(240,244,248,0)', Colors.bg]} style={styles.fadeBottom} />
+        </View>
+        </Animated.ScrollView>
       </View>
 
-      {/* Floating compose button - present on both Journey Map and Diary Notes */}
-      <TouchableOpacity
-        style={styles.fab}
-        onPress={openCompose}
-        activeOpacity={0.85}
-        accessibilityRole="button"
-        accessibilityLabel="Write a new diary entry"
+      {/* Floating compose button - continuous ripple; steps aside while a
+          Journey Map card is open so it never covers the card. */}
+      <Animated.View
+        pointerEvents={fabHidden ? 'none' : 'auto'}
+        style={[
+          styles.fab,
+          { opacity: fabVis, transform: [{ scale: fabVis.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }) }] },
+        ]}
       >
-        <LinearGradient colors={[Colors.primaryDark, Colors.primary]} style={styles.fabInner} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
-          <IconPencil size={22} color={Colors.white} />
-        </LinearGradient>
-        <View style={styles.fabPlus}>
-          <IconPlus size={12} color={Colors.primaryDark} strokeWidth={3.5} />
-        </View>
-      </TouchableOpacity>
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.fabRipple,
+            {
+              opacity: ripple.interpolate({ inputRange: [0, 1], outputRange: [0.35, 0] }),
+              transform: [{ scale: ripple.interpolate({ inputRange: [0, 1], outputRange: [1, 2.1] }) }],
+            },
+          ]}
+        />
+        <Pressable
+          onPressIn={onFabPressIn}
+          onPressOut={onFabPressOut}
+          onPress={openCompose}
+          accessibilityRole="button"
+          accessibilityLabel="Write a new diary entry"
+        >
+          <Animated.View style={{ transform: [{ scale: fabPress.interpolate({ inputRange: [0, 1], outputRange: [1, 0.9] }) }] }}>
+            <LinearGradient colors={[Colors.primaryDark, Colors.primary]} style={styles.fabInner} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
+              <IconPencil size={22} color={Colors.white} />
+            </LinearGradient>
+            <View style={styles.fabPlus}>
+              <IconPlus size={12} color={Colors.primaryDark} strokeWidth={3.5} />
+            </View>
+          </Animated.View>
+        </Pressable>
+      </Animated.View>
     </SafeAreaView>
   );
 }
@@ -446,18 +476,21 @@ const styles = StyleSheet.create({
   title: { fontSize: 22, fontWeight: '700', color: Colors.text },
   subtitle: { fontSize: 13, color: Colors.textMuted, marginTop: 4 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  streakPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(255,255,255,0.85)',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-  },
-  streakPillText: { fontSize: 13, fontWeight: '700', color: '#92400e' },
-  streakPillBest: { fontSize: 8, fontWeight: '800', color: '#b98a3a', letterSpacing: 0.5 },
+  // Best streak - plain text stat (no container, so it doesn't read as a button)
+  streakStat: { alignItems: 'flex-end' },
+  streakRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  streakNum: { fontSize: 20, fontWeight: '800', color: '#92400e' },
+  streakCaption: { fontSize: 11, fontWeight: '600', color: Colors.textMuted, marginTop: 1 },
   fab: { position: 'absolute', right: 20, bottom: 22, width: 58, height: 58 },
+  fabRipple: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: Colors.primary,
+  },
   fabInner: {
     width: 58,
     height: 58,
@@ -485,7 +518,21 @@ const styles = StyleSheet.create({
   },
   fadeTop: { position: 'absolute', top: 0, left: 0, right: 0, height: 16 },
   fadeBottom: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 30 },
-  viewToggleRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 20, paddingVertical: 12 },
+  viewToggleRow: { paddingHorizontal: 20, paddingVertical: 12 },
+  toggleTrack: { flexDirection: 'row', gap: 8 },
+  togglePill: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: 14,
+    backgroundColor: Colors.bgCard,
+    shadowColor: '#000',
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
   viewToggleBtn: {
     flex: 1,
     flexDirection: 'row',
@@ -495,14 +542,7 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     borderRadius: 14,
   },
-  viewToggleBtnActive: {
-    backgroundColor: Colors.bgCard,
-    shadowColor: '#000',
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
-  },
+  pager: { flex: 1 },
   viewToggleText: { fontSize: 13, fontWeight: '600', color: Colors.textMuted },
   viewToggleTextActive: { color: Colors.primaryDark, fontWeight: '700' },
   body: { padding: 24, gap: 12, paddingBottom: 100 },
@@ -519,10 +559,6 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   composeTitle: { fontSize: 15, fontWeight: '700', color: Colors.text, marginBottom: 14 },
-  moodRow: { flexDirection: 'row', gap: 8, marginBottom: 16 },
-  moodBtn: { flex: 1, paddingVertical: 10, borderRadius: 12, borderWidth: 2, borderColor: 'transparent', backgroundColor: Colors.bg, alignItems: 'center', gap: 4 },
-  moodBtnActive: { borderColor: '#d5dce3', backgroundColor: '#eceff3' },
-  moodLabel: { fontSize: 9, color: Colors.textMuted, fontWeight: '500' },
   textarea: {
     padding: 14,
     borderRadius: 12,

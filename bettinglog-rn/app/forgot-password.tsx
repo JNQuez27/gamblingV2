@@ -14,6 +14,7 @@ import { useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Colors } from '@/constants/colors';
 import { sendPasswordReset, friendlyAuthError } from '@/services/auth.service';
+import { emailProblem } from '@/utils/profileEdits';
 
 export default function ForgotPasswordScreen() {
   const router = useRouter();
@@ -23,8 +24,9 @@ export default function ForgotPasswordScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const handleSend = async () => {
-    if (!email.trim()) {
-      setError('Enter your email address.');
+    const problem = emailProblem(email);
+    if (problem) {
+      setError(problem);
       return;
     }
     setLoading(true);

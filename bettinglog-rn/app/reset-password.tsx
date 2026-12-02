@@ -15,6 +15,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { Colors } from '@/constants/colors';
 import { beginPasswordRecovery, updatePassword } from '@/services/auth.service';
+import { passwordProblem } from '@/utils/profileEdits';
+import { PasswordRules } from '@/components/ui/PasswordRules';
 
 function EyeIcon({ open, color }: { open: boolean; color: string }) {
   return (
@@ -63,8 +65,9 @@ export default function ResetPasswordScreen() {
   }, []);
 
   const handleSave = async () => {
-    if (password.length < 6) {
-      setMessage('Password must be at least 6 characters.');
+    const weak = passwordProblem(password);
+    if (weak) {
+      setMessage(weak);
       return;
     }
     if (password !== confirm) {
@@ -137,16 +140,23 @@ export default function ResetPasswordScreen() {
                     <EyeIcon open={showPass} color={Colors.textMuted} />
                   </TouchableOpacity>
                 </View>
+                <PasswordRules password={password} />
 
                 <Text style={[styles.label, { marginTop: 14 }]}>CONFIRM PASSWORD</Text>
                 <TextInput
                   style={styles.input}
                   value={confirm}
                   onChangeText={setConfirm}
-                  placeholder="••••••••"
+                  placeholder="Re-enter your password"
                   placeholderTextColor={Colors.textLight}
                   secureTextEntry={!showPass}
+                  accessibilityLabel="Confirm password"
                 />
+                {confirm.length > 0 && (
+                  <Text style={[styles.match, confirm === password && styles.matchOk]}>
+                    {confirm === password ? '✓  Passwords match' : '✕  Passwords don’t match'}
+                  </Text>
+                )}
 
                 {!!message && <Text style={styles.error}>{message}</Text>}
 
@@ -184,6 +194,8 @@ const styles = StyleSheet.create({
   },
   passwordWrap: { position: 'relative', justifyContent: 'center' },
   passwordInput: { paddingRight: 48 },
+  match: { marginTop: 6, fontSize: 12, color: '#c53030' },
+  matchOk: { color: Colors.secondaryDark, fontWeight: '600' },
   eyeBtn: { position: 'absolute', right: 12, top: 0, bottom: 0, justifyContent: 'center', paddingHorizontal: 2 },
   error: { color: '#c0392b', fontSize: 13, marginTop: 10 },
   submitBtn: { borderRadius: 14, overflow: 'hidden', marginTop: 20 },

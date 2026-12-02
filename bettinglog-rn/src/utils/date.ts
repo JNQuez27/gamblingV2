@@ -35,6 +35,28 @@ export function ageFromBirthdate(key: string): number | null {
   return age;
 }
 
+// Manual formatters. Hermes' toLocale*String (Intl) costs ~20 ms per call on
+// Android, so screens that format a date per list row (Diary, Journey Map)
+// use these instead - same en-PH output, microseconds per call.
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+// "9:41 AM"
+export function clockTime(d: Date): string {
+  const h = d.getHours() % 12 || 12;
+  return `${h}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+}
+
+// "Jul 7"
+export function shortMonthDay(d: Date): string {
+  return `${MONTHS[d.getMonth()].slice(0, 3)} ${d.getDate()}`;
+}
+
+// "Wednesday, July 9"
+export function weekdayMonthDay(d: Date): string {
+  return `${WEEKDAYS[d.getDay()]}, ${MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
+
 // "July 9, 2026"
 export function prettyDate(key: string): string {
   return new Date(key).toLocaleDateString('en-PH', {

@@ -7,6 +7,9 @@ import {
   TextInput,
   StyleSheet,
   Linking,
+  Pressable,
+  Image,
+  Share,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -22,15 +25,25 @@ import { Colors } from '@/constants/colors';
 import { useAppContext } from '@/hooks/useAppContext';
 import { useAuth } from '@/hooks/useAuth';
 import { useDialog } from '@/components/ui/DialogProvider';
+import { openCrisisLines } from '@/components/ui/CrisisCallButton';
+import MilestoneRow from '@/components/ui/MilestoneRow';
+import AvatarViewer from '@/components/ui/AvatarViewer';
+import ScoreInfoModal, { type ScoreInfo } from '@/components/ui/ScoreInfoModal';
+import { useMilestones } from '@/hooks/useMilestones';
+import { useAvatar } from '@/hooks/useAvatar';
+import { cardMilestones, isEarned } from '@/utils/milestones';
 import { peso } from '@/utils/mathEngine';
+import { usePrices } from '@/hooks/usePrices';
+import { priceItemIcon } from '@/constants/priceItems';
 import { visitRiskLevel } from '@/utils/thresholdEngine';
 import { pgsiRisk } from '@/utils/scoring';
+import { k10Band, k10BandMessage } from '@/constants/k10';
 import { isSlipNote } from '@/utils/diary';
 import { todayKey, daysBetween } from '@/utils/date';
 import type { TBPStatus } from '@/types/psychology';
 import {
-  IconFlame,
   IconBookOpen,
+  IconWallet,
   IconActivity,
   IconPhone,
   IconHeart,
@@ -41,12 +54,10 @@ import {
   IconCheck,
   IconCircle,
   IconCircleDot,
-  IconTrophy,
-  IconAward,
-  IconTarget,
   IconTrendingDown,
   IconChevronRight,
   IconTrash,
+  IconStar,
 } from '@/components/ui/icons';
 
 const WEEK_LABELS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -152,11 +163,15 @@ function riskColor(level?: string): string {
   return Metric.green;
 }
 
-const EMERGENCY = [
-  { Icon: IconPhone, title: 'Emergency Hotline', sub: 'National · 911', tel: '911', tint: '#fdecec', accent: '#c9433f' },
-  { Icon: IconHeart, title: 'Mental Health Crisis', sub: 'NCMH · 1553 (toll-free)', tel: '1553', tint: '#e9f5ef', accent: Colors.secondaryDark },
-  { Icon: IconLifeBuoy, title: 'Gambling Support', sub: 'Talk to a counselor', tint: '#fdf4e3', accent: '#c78a2a' },
-  { Icon: IconUsers, title: 'Reach a trusted person', sub: "You don't have to do this alone", tint: '#eef4fb', accent: Colors.primaryDark },
+// Every row does something and shares one press style (tint + slight scale).
+// `kind` decides the action and the trailing affordance: call → phone badge,
+// otherwise a chevron.
+type EmergencyKind = 'call911' | 'ncmh' | 'learn' | 'share';
+const EMERGENCY: { Icon: typeof IconPhone; title: string; sub: string; kind: EmergencyKind; tint: string; accent: string }[] = [
+  { Icon: IconPhone, title: 'Emergency Hotline', sub: 'National · 911', kind: 'call911', tint: '#fdecec', accent: '#c9433f' },
+  { Icon: IconHeart, title: 'Mental Health Crisis', sub: 'NCMH crisis line · free, 24/7', kind: 'ncmh', tint: '#e9f5ef', accent: Colors.secondaryDark },
+  { Icon: IconLifeBuoy, title: 'Coping tools', sub: 'Short reads & exercises for urges', kind: 'learn', tint: '#fdf4e3', accent: '#c78a2a' },
+  { Icon: IconUsers, title: 'Reach a trusted person', sub: 'Send someone a message', kind: 'share', tint: '#eef4fb', accent: Colors.primaryDark },
 ];
 
 export default function ProfileScreen() {
@@ -164,13 +179,16 @@ export default function ProfileScreen() {
   const { user } = useAuth();
   const dialog = useDialog();
   const {
-    streak,
     diaryEntries,
     spendingSummary,
     weeklySpendBars,
     usageLogs,
     influence,
     latestAssessment,
+    latestK10,
+    k10History,
+    visualizedWagers,
+    assessmentResults,
     theoreticalBehaviorPlan,
     startBehaviorPlan,
     setTBPStepStatus,
@@ -198,12 +216,111 @@ export default function ProfileScreen() {
   ).length;
   const cleanRate = daysLogged.length > 0 ? Math.round((cleanDays / daysLogged.length) * 100) : null;
 
-  // Personal counters - computed from live state.
+  // Personal counters - computed from live state. Order: the two screening
+  // scores first (where you stand now), then the behaviour you log. Tapping a
+  // score opens ScoreInfoModal; Diary entries opens the Diary tab.
+  const shortDate = (iso: string) =>
+    new Date(iso).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
+  const [scoreInfo, setScoreInfo] = useState<ScoreInfo | null>(null);
+
+  const pgsi = latestAssessment?.totalScore;
+  const pgsiBand = pgsi === undefined ? null : pgsiRisk(pgsi).category;
+  const k10 = latestK10?.score;
+  const k10Level = k10 === undefined ? null : k10Band(k10);
+  const K10_LABEL = { well: 'Likely well', mild: 'Mild', moderate: 'Moderate', severe: 'Severe' } as const;
+  const BAND_COLOR = { green: Metric.green, lime: '#8bb84a', amber: Metric.amber, red: Metric.red };
+  const K10_COLOR = { well: BAND_COLOR.green, mild: BAND_COLOR.lime, moderate: BAND_COLOR.amber, severe: BAND_COLOR.red };
+
+  // Shared by the progress card and the Gambling risk ring card.
+  const showPgsiInfo = () =>
+    latestAssessment && pgsi !== undefined
+      ? setScoreInfo({
+          Icon: IconActivity,
+          accent: '#9b6bd1',
+          eyebrow: 'Gambling risk score',
+          value: `${pgsi}/27`,
+          asOf: `Your current score · as of ${shortDate(latestAssessment.completedAt)}`,
+          band: { label: pgsiBand!, color: riskColor(pgsiRisk(pgsi).riskLevel) },
+          scale: [
+            { range: '0', label: 'No problem', color: BAND_COLOR.green, active: pgsi === 0 },
+            { range: '1-2', label: 'Low risk', color: BAND_COLOR.lime, active: pgsi >= 1 && pgsi <= 2 },
+            { range: '3-7', label: 'Moderate', color: BAND_COLOR.amber, active: pgsi >= 3 && pgsi <= 7 },
+            { range: '8+', label: 'Problem', color: BAND_COLOR.red, active: pgsi >= 8 },
+          ],
+          message: 'From your PGSI questionnaire - nine questions on how gambling has affected you over the past 12 months. Lower is better.',
+          history: assessmentResults.map((a) => ({
+            date: shortDate(a.completedAt),
+            score: a.totalScore,
+            label: pgsiRisk(a.totalScore).category,
+            color: riskColor(pgsiRisk(a.totalScore).riskLevel),
+          })),
+          action: { text: 'Retake the questionnaire', onPress: () => router.push('/assessment') },
+        })
+      : router.push('/assessment');
+
   const statCards = [
-    { Icon: IconFlame, label: 'Bet-free streak', value: `${streak} day${streak === 1 ? '' : 's'}`, accent: '#d99a3a' },
-    { Icon: IconCheck, label: 'Clean rate', value: cleanRate === null ? '–' : `${cleanRate}%`, accent: Colors.secondaryDark },
-    { Icon: IconBookOpen, label: 'Diary entries', value: String(diaryCount), accent: Colors.primaryDark },
-    { Icon: IconActivity, label: 'Latest PGSI', value: latestAssessment ? String(latestAssessment.totalScore) : '-', accent: '#9b6bd1' },
+    {
+      Icon: IconActivity,
+      label: 'Gambling risk score',
+      value: pgsi === undefined ? '–' : `${pgsi}/27`,
+      accent: '#9b6bd1',
+      onPress: () => showPgsiInfo(),
+    },
+    {
+      Icon: IconHeart,
+      label: 'Distress score',
+      value: k10 === undefined ? '–' : `${k10}/50`,
+      accent: '#d9667a',
+      onPress: () =>
+        latestK10 && k10Level
+          ? setScoreInfo({
+              Icon: IconHeart,
+              accent: '#d9667a',
+              eyebrow: 'Distress score',
+              value: `${latestK10.score}/50`,
+              asOf: `Your current score · as of ${shortDate(latestK10.date)}`,
+              band: { label: K10_LABEL[k10Level], color: K10_COLOR[k10Level] },
+              scale: [
+                { range: '10-19', label: 'Likely well', color: BAND_COLOR.green, active: k10Level === 'well' },
+                { range: '20-24', label: 'Mild', color: BAND_COLOR.lime, active: k10Level === 'mild' },
+                { range: '25-29', label: 'Moderate', color: BAND_COLOR.amber, active: k10Level === 'moderate' },
+                { range: '30+', label: 'Severe', color: BAND_COLOR.red, active: k10Level === 'severe' },
+              ],
+              message: k10BandMessage(k10Level),
+              history: k10History.map((c) => ({
+                date: shortDate(c.date),
+                score: c.score,
+                label: K10_LABEL[k10Band(c.score)],
+                color: K10_COLOR[k10Band(c.score)],
+              })),
+              action: k10Level === 'severe' ? { text: 'Talk to someone now', onPress: () => openCrisisLines(dialog) } : undefined,
+            })
+          : router.push('/weekly-checkin'),
+    },
+    {
+      Icon: IconCheck,
+      label: 'Clean rate',
+      value: cleanRate === null ? '–' : `${cleanRate}%`,
+      accent: Colors.secondaryDark,
+      onPress: () =>
+        setScoreInfo({
+          Icon: IconCheck,
+          accent: Colors.secondaryDark,
+          eyebrow: 'Clean rate',
+          value: cleanRate === null ? '–' : `${cleanRate}%`,
+          scale: daysLogged.length
+            ? [
+                { range: String(cleanDays), label: 'Bet-free days', color: Metric.green, weight: cleanDays || 0.001, active: true },
+                { range: String(daysLogged.length - cleanDays), label: 'Gambled', color: Metric.amber, weight: daysLogged.length - cleanDays || 0.001, active: true },
+              ]
+            : undefined,
+          message:
+            daysLogged.length
+              ? `${cleanDays} of the ${daysLogged.length} days you checked in were bet-free. Unlike a streak, one slip only nudges this down - it never resets to zero.`
+              : 'Check in on the Home screen to start building your clean rate.',
+        }),
+    },
+    { Icon: IconBookOpen, label: 'Diary entries', value: String(diaryCount), accent: Colors.primaryDark, onPress: () => router.navigate('/(tabs)/diary') },
   ];
 
   // Risk gauge from the latest assessment (PGSI 0–27 → 0..1 position).
@@ -223,6 +340,37 @@ export default function ProfileScreen() {
   const spendPct = spending.limit > 0
     ? Math.min(100, Math.round((spending.spent / spending.limit) * 100))
     : 0;
+  // Smart math (Specific Objective 2): the cumulative opportunity cost of every
+  // amount the user checked in "What's the bet really worth?", kept separate
+  // from the spending limit. Card shows one example; the popup lists up to 9.
+  const prices = usePrices();
+  const visualizedTotal = visualizedWagers.reduce((sum, w) => sum + w.amount, 0);
+  const visualizedSince = visualizedWagers[0]?.createdAt;
+  const wagerAlts = visualizedTotal > 0 ? prices.realThings(visualizedTotal, 9) : [];
+
+  // The month's logged bets, shown inside the spending-limit card (as before).
+  const spentAlts = spending.spent > 0 ? prices.realThings(spending.spent, 9) : [];
+  const showSpentAlts = () =>
+    setScoreInfo({
+      Icon: IconWallet,
+      accent: Colors.primaryDark,
+      eyebrow: 'Bets logged this month',
+      value: peso(spending.spent),
+      message: `At ${prices.placeLabel} prices, that money could have been any of these:`,
+      list: spentAlts.map((a) => ({ key: a.key, Icon: priceItemIcon(a.icon), count: a.count, text: a.unit })),
+      footnote: 'Based on what you logged with "I bet this" and your spending entries.',
+    });
+  const showWagerAlts = () =>
+    setScoreInfo({
+      Icon: IconWallet,
+      accent: Colors.primaryDark,
+      eyebrow: 'Visualized bets · all time',
+      value: peso(visualizedTotal),
+      message: `${visualizedWagers.length} bet${visualizedWagers.length === 1 ? '' : 's'} checked${visualizedSince ? ` since ${shortDate(visualizedSince)}` : ''}. At ${prices.placeLabel} prices, that money could have been any of these:`,
+      list: wagerAlts.map((a) => ({ key: a.key, Icon: priceItemIcon(a.icon), count: a.count, text: a.unit })),
+      footnote: 'From the amounts you checked in "What\'s the bet really worth?" on Home.',
+    });
+
   // Limit gauge stays green well under budget, warns amber, turns red at/over.
   const limitColor = spendPct >= 100 ? Metric.red : spendPct >= 80 ? Metric.amber : Metric.green;
 
@@ -248,16 +396,24 @@ export default function ProfileScreen() {
     ? new Date(user.createdAt).toLocaleDateString('en-PH', { month: 'short', year: 'numeric' })
     : null;
 
-  // Milestones - grounded, adult goals computed from real progress.
-  const milestones = [
-    { Icon: IconAward, title: 'One week of control', sub: '7 consecutive bet-free days', current: streak, target: 7 },
-    { Icon: IconTrophy, title: 'Two-week streak', sub: '14 consecutive bet-free days', current: streak, target: 14 },
-    { Icon: IconBookOpen, title: 'Consistent journaling', sub: 'Write 10 diary entries', current: diaryCount, target: 10 },
-    { Icon: IconTarget, title: 'Know your score', sub: 'Complete a PGSI self-assessment', current: latestAssessment ? 1 : 0, target: 1 },
-  ];
+  // Milestones - the user's focus picks, else the ones closest to done.
+  const { milestones, focus } = useMilestones();
+  const shownMilestones = cardMilestones(milestones, focus);
+  const earnedCount = milestones.filter(isEarned).length;
 
-  const call = (tel?: string) => {
-    if (tel) Linking.openURL(`tel:${tel}`).catch(() => {});
+  // Profile photo (kept on this phone) + full-screen viewer.
+  const avatar = useAvatar(user?.id);
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const initial = displayName.charAt(0).toUpperCase();
+
+  const onEmergency = (kind: EmergencyKind) => {
+    if (kind === 'call911') Linking.openURL('tel:911').catch(() => {});
+    else if (kind === 'ncmh') openCrisisLines(dialog);
+    else if (kind === 'learn') router.navigate('/(tabs)/learn');
+    else
+      Share.share({
+        message: "Hey, I'm working on cutting down my gambling and having a hard moment. Can we talk?",
+      }).catch(() => {});
   };
 
   const cycleStep = (id: string, status: TBPStatus) => {
@@ -329,14 +485,32 @@ export default function ProfileScreen() {
             </TouchableOpacity>
           </View>
 
-          <View style={styles.avatarWrap}>
-            <LinearGradient colors={[Colors.primary, Colors.secondary]} style={styles.avatar} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
-              <Text style={styles.avatarText}>{displayName.charAt(0).toUpperCase()}</Text>
-            </LinearGradient>
+          {/* Tappable avatar: press feedback, opens the blurred full-screen viewer */}
+          <Pressable
+            onPress={() => setViewerOpen(true)}
+            style={({ pressed }) => [styles.avatarWrap, pressed && styles.avatarPressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Open profile photo"
+          >
+            {avatar.uri ? (
+              <Image source={{ uri: avatar.uri }} style={styles.avatar} />
+            ) : (
+              <LinearGradient colors={[Colors.primary, Colors.secondary]} style={styles.avatar} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
+                <Text style={styles.avatarText}>{initial}</Text>
+              </LinearGradient>
+            )}
             <View style={styles.verifiedBadge}>
               <IconCheck size={10} color={Colors.white} strokeWidth={3.5} />
             </View>
-          </View>
+          </Pressable>
+          <AvatarViewer
+            visible={viewerOpen}
+            onClose={() => setViewerOpen(false)}
+            uri={avatar.uri}
+            initial={initial}
+            onChange={() => avatar.pick().catch(() => {})}
+            onRemove={() => avatar.remove()}
+          />
 
           <Text style={styles.name}>{displayName}</Text>
           <Text style={styles.email}>{user?.email ?? ''}</Text>
@@ -350,23 +524,31 @@ export default function ProfileScreen() {
         <View style={styles.body}>
           {/* ── Your Progress (compact) ───────────────────── */}
           <Text style={styles.sectionTitle}>Your Progress</Text>
-          <View style={styles.card}>
+          <View style={[styles.card, styles.progressCard]}>
             {[0, 1].map((row) => (
               <View key={row} style={[styles.statRow, row === 1 && styles.statRowBorder]}>
                 {statCards.slice(row * 2, row * 2 + 2).map((stat, col) => (
-                  <View key={stat.label} style={[styles.statCell, col === 1 && styles.statCellBorder]}>
-                    <View style={[styles.statIcon, { backgroundColor: stat.accent + '16' }]}>
+                  <Pressable
+                    key={stat.label}
+                    onPress={stat.onPress}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${stat.label}: ${stat.value}`}
+                    style={({ pressed }) => [styles.statCell, col === 1 && styles.statCellBorder, pressed && { opacity: 0.6 }]}
+                  >
+                    <View style={styles.statIcon}>
                       <stat.Icon size={17} color={stat.accent} />
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.statValue}>{stat.value}</Text>
                       <Text style={styles.statLabel}>{stat.label}</Text>
                     </View>
-                  </View>
+                  </Pressable>
                 ))}
               </View>
             ))}
           </View>
+
+          <ScoreInfoModal info={scoreInfo} onClose={() => setScoreInfo(null)} />
 
           {/* ── Recovery Analytics ────────────────────────── */}
           <View>
@@ -394,7 +576,7 @@ export default function ProfileScreen() {
               </View>
             </LinearGradient>
           ) : (
-            <View style={[styles.card, styles.influenceEmpty]}>
+            <View style={styles.influenceEmpty} accessible accessibilityRole="text">
               <View style={styles.influenceEmptyIcon}>
                 <IconActivity size={18} color={Colors.primaryDark} />
               </View>
@@ -408,8 +590,14 @@ export default function ProfileScreen() {
             </View>
           )}
 
-          {/* Gambling risk - ring colored by PGSI band */}
-          <View style={styles.darkCard}>
+          {/* Gambling risk - ring colored by PGSI band; opens the score popup (or the PGSI if none yet) */}
+          <TouchableOpacity
+            style={styles.darkCard}
+            activeOpacity={0.85}
+            onPress={showPgsiInfo}
+            accessibilityRole="button"
+            accessibilityLabel={`Gambling risk: ${risk ? `${risk.level}, score ${risk.score}. Show details` : 'not assessed yet. Take the PGSI self-assessment'}`}
+          >
             <View style={styles.darkRow}>
               <RingGauge
                 fraction={risk ? risk.position : 0}
@@ -423,19 +611,13 @@ export default function ProfileScreen() {
                   {risk ? risk.level : 'Not assessed yet'}
                 </Text>
                 <Text style={styles.darkCaption}>From your latest PGSI self-assessment (0–27).</Text>
-                <TouchableOpacity
-                  onPress={() => router.push('/assessment')}
-                  activeOpacity={0.8}
-                  style={styles.darkLink}
-                  accessibilityRole="button"
-                  accessibilityLabel="Retake the PGSI self-assessment"
-                >
+                <View style={styles.darkLink}>
                   <Text style={styles.darkLinkText}>{latestAssessment ? 'Retake assessment' : 'Take the assessment'}</Text>
                   <IconChevronRight size={14} color={Metric.blue} strokeWidth={2.5} />
-                </TouchableOpacity>
+                </View>
               </View>
             </View>
-          </View>
+          </TouchableOpacity>
 
           {/* Monthly spending limit - budget ring */}
           <TouchableOpacity
@@ -470,7 +652,73 @@ export default function ProfileScreen() {
                 </View>
               </View>
             </View>
+            {spentAlts.length > 0 && (() => {
+              const first = spentAlts[0];
+              const FirstIcon = priceItemIcon(first.icon);
+              return (
+                <Pressable
+                  onPress={showSpentAlts}
+                  style={({ pressed }) => [styles.altBox, pressed && { opacity: 0.6 }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${peso(spending.spent)} could have been ${first.count} ${first.unit}. Show more`}
+                >
+                  <Text style={styles.altHead}>{peso(spending.spent)} could have been</Text>
+                  <View style={styles.altRow}>
+                    <FirstIcon size={16} color={Colors.primaryDark} />
+                    <Text style={[styles.altText, { flex: 1 }]}>
+                      <Text style={styles.altCount}>{first.count}</Text> {first.unit}
+                    </Text>
+                    {spentAlts.length > 1 && <Text style={styles.altMore}>+{spentAlts.length - 1} more</Text>}
+                    <IconChevronRight size={14} color={Metric.blue} strokeWidth={2.5} />
+                  </View>
+                </Pressable>
+              );
+            })()}
           </TouchableOpacity>
+
+          {/* Visualized bets - cumulative opportunity cost (Specific Objective 2) */}
+          <Pressable
+            onPress={visualizedTotal > 0 ? showWagerAlts : () => router.navigate('/(tabs)/home')}
+            style={({ pressed }) => [styles.darkCard, pressed && { opacity: 0.85 }]}
+            accessibilityRole="button"
+            accessibilityLabel={
+              visualizedTotal > 0
+                ? `Visualized bets: ${peso(visualizedTotal)} across ${visualizedWagers.length} checks. Show what it could have been`
+                : 'No visualized bets yet. Go to Home to check one'
+            }
+          >
+            <Text style={styles.darkLabel}>What your visualized bets add up to</Text>
+            {visualizedTotal > 0 ? (
+              <>
+                <Text style={styles.darkLevel}>{peso(visualizedTotal)}</Text>
+                <Text style={styles.darkCaption}>
+                  {visualizedWagers.length} bet{visualizedWagers.length === 1 ? '' : 's'} checked in "What's the bet really worth?"
+                  {visualizedSince ? ` since ${shortDate(visualizedSince)}` : ''}
+                </Text>
+                {wagerAlts.length > 0 && (() => {
+                  const first = wagerAlts[0];
+                  const FirstIcon = priceItemIcon(first.icon);
+                  return (
+                    <View style={styles.altBox}>
+                      <Text style={styles.altHead}>That could have been</Text>
+                      <View style={styles.altRow}>
+                        <FirstIcon size={16} color={Colors.primaryDark} />
+                        <Text style={[styles.altText, { flex: 1 }]}>
+                          <Text style={styles.altCount}>{first.count}</Text> {first.unit}
+                        </Text>
+                        {wagerAlts.length > 1 && <Text style={styles.altMore}>+{wagerAlts.length - 1} more</Text>}
+                        <IconChevronRight size={14} color={Metric.blue} strokeWidth={2.5} />
+                      </View>
+                    </View>
+                  );
+                })()}
+              </>
+            ) : (
+              <Text style={styles.darkCaption}>
+                Check an amount in "What's the bet really worth?" on Home and its running total shows here.
+              </Text>
+            )}
+          </Pressable>
 
           {/* This week's spending - line chart + stat footers */}
           <View style={styles.darkCard}>
@@ -700,17 +948,50 @@ export default function ProfileScreen() {
             </View>
           </TouchableOpacity>
 
+          {/* ── Milestones ────────────────────────────────── */}
+          <View style={styles.sectionHead}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.sectionTitle}>Milestones</Text>
+              <Text style={styles.sectionCaption}>
+                {focus.length ? 'Your focus picks' : 'Closest to done'} · {earnedCount} of {milestones.length} earned
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => router.push('/milestones')}
+              style={({ pressed }) => [styles.seeAll, pressed && styles.rowPressed]}
+              accessibilityRole="button"
+              accessibilityLabel="See all milestones"
+            >
+              <Text style={styles.seeAllText}>See all</Text>
+              <IconChevronRight size={14} color={Colors.primaryDark} />
+            </Pressable>
+          </View>
+          <View style={styles.card}>
+            {shownMilestones.map((m, i) => (
+              <View key={m.id} style={i > 0 && styles.rowBorder}>
+                <MilestoneRow m={m} focused={focus.includes(m.id)} />
+              </View>
+            ))}
+            <Pressable
+              onPress={() => router.push('/milestones')}
+              style={({ pressed }) => [styles.pickBtn, pressed && styles.rowPressed]}
+              accessibilityRole="button"
+            >
+              <IconStar size={16} color="#d99a3a" />
+              <Text style={styles.pickText}>{focus.length ? 'Change your focus' : 'Pick milestones to focus on'}</Text>
+            </Pressable>
+          </View>
+
           {/* ── Emergency & Support ───────────────────────── */}
           <Text style={styles.sectionTitle}>Emergency & Support</Text>
-          <View style={styles.card}>
+          <View style={[styles.card, styles.resourceCard]}>
             {EMERGENCY.map((r, i) => (
-              <TouchableOpacity
+              <Pressable
                 key={r.title}
-                style={[styles.resourceRow, i > 0 && styles.rowBorder]}
-                activeOpacity={r.tel ? 0.7 : 1}
-                onPress={() => call(r.tel)}
+                onPress={() => onEmergency(r.kind)}
+                style={({ pressed }) => [styles.resourceRow, i > 0 && styles.rowBorder, pressed && styles.rowPressed]}
                 accessibilityRole="button"
-                accessibilityLabel={r.tel ? `Call ${r.title}, ${r.sub}` : `${r.title}, ${r.sub}`}
+                accessibilityLabel={`${r.title}, ${r.sub}`}
               >
                 <View style={[styles.resourceIcon, { backgroundColor: r.tint }]}>
                   <r.Icon size={18} color={r.accent} />
@@ -719,54 +1000,16 @@ export default function ProfileScreen() {
                   <Text style={styles.resourceTitle}>{r.title}</Text>
                   <Text style={styles.resourceSub}>{r.sub}</Text>
                 </View>
-                {r.tel ? (
+                {r.kind === 'call911' || r.kind === 'ncmh' ? (
                   <View style={[styles.callBtn, { backgroundColor: r.accent }]}>
                     <IconPhone size={14} color={Colors.white} />
                   </View>
                 ) : (
                   <IconChevronRight size={16} color={Colors.textLight} />
                 )}
-              </TouchableOpacity>
+              </Pressable>
             ))}
             <Text style={styles.resourceNote}>If you're in immediate danger, call your local emergency number right away.</Text>
-          </View>
-
-          {/* ── Milestones ────────────────────────────────── */}
-          <View>
-            <Text style={styles.sectionTitle}>Milestones</Text>
-            <Text style={styles.sectionCaption}>Tied to your real progress - they fill in as you go</Text>
-          </View>
-          <View style={styles.card}>
-            {milestones.map((m, i) => {
-              const pct = Math.min(1, m.current / m.target);
-              const achieved = pct >= 1;
-              return (
-                <View key={m.title} style={[styles.milestoneRow, i > 0 && styles.rowBorder]}>
-                  <View style={[styles.milestoneIcon, achieved ? styles.milestoneIconDone : styles.milestoneIconTodo]}>
-                    <m.Icon size={18} color={achieved ? Colors.secondaryDark : Colors.textMuted} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.milestoneTitle}>{m.title}</Text>
-                    <Text style={styles.milestoneSub}>{m.sub}</Text>
-                    <View style={styles.milestoneTrack}>
-                      <View
-                        style={[
-                          styles.milestoneFill,
-                          { width: `${pct * 100}%`, backgroundColor: achieved ? Colors.secondary : Colors.primary },
-                        ]}
-                      />
-                    </View>
-                  </View>
-                  {achieved ? (
-                    <View style={styles.milestoneDone}>
-                      <IconCheck size={12} color={Colors.white} strokeWidth={3} />
-                    </View>
-                  ) : (
-                    <Text style={styles.milestonePct}>{Math.round(pct * 100)}%</Text>
-                  )}
-                </View>
-              );
-            })}
           </View>
         </View>
       </ScrollView>
@@ -780,7 +1023,8 @@ const styles = StyleSheet.create({
   header: { padding: 24, paddingTop: 16, borderBottomLeftRadius: 28, borderBottomRightRadius: 28, alignItems: 'center' },
   settingsRow: { width: '100%', alignItems: 'flex-end', marginBottom: 16 },
   iconBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.6)', alignItems: 'center', justifyContent: 'center' },
-  avatarWrap: { position: 'relative', marginBottom: 14 },
+  avatarWrap: { position: 'relative', marginBottom: 14, borderRadius: 40 },
+  avatarPressed: { opacity: 0.85, transform: [{ scale: 0.94 }] },
   avatar: { width: 80, height: 80, borderRadius: 40, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: Colors.white },
   avatarText: { color: Colors.white, fontWeight: '700', fontSize: 32 },
   verifiedBadge: { position: 'absolute', bottom: 2, right: 2, width: 22, height: 22, borderRadius: 11, backgroundColor: Colors.secondary, borderWidth: 2, borderColor: Colors.white, alignItems: 'center', justifyContent: 'center' },
@@ -790,6 +1034,12 @@ const styles = StyleSheet.create({
   memberText: { fontSize: 12, fontWeight: '600', color: Colors.primaryDark },
 
   body: { padding: 24, gap: 14 },
+  altBox: { marginTop: 16, paddingTop: 14, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Colors.border, gap: 6 },
+  altHead: { fontSize: 12, fontWeight: '700', color: Colors.textMuted, letterSpacing: 0.3, marginBottom: 2 },
+  altRow: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: Colors.bg, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9 },
+  altText: { fontSize: 13.5, color: Colors.text },
+  altCount: { fontSize: 14.5, fontWeight: '800', color: Colors.primaryDark },
+  altMore: { fontSize: 12.5, fontWeight: '700', color: Metric.blue },
   sectionTitle: { fontSize: 15, fontWeight: '700', color: Colors.text, marginTop: 2 },
   sectionCaption: { fontSize: 12, color: Colors.textLight, marginTop: 2 },
 
@@ -805,13 +1055,15 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   rowBorder: { borderTopWidth: 1, borderTopColor: Colors.border },
+  // Progress grid: same white card as the other sections, tighter padding.
+  progressCard: { paddingHorizontal: 16, paddingVertical: 4 },
 
   // Compact progress grid (2×2 inside one card)
   statRow: { flexDirection: 'row' },
-  statRowBorder: { borderTopWidth: 1, borderTopColor: Colors.border },
+  statRowBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#d5dde6' },
   statCell: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingRight: 8 },
-  statCellBorder: { borderLeftWidth: 1, borderLeftColor: Colors.border, paddingLeft: 14 },
-  statIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  statCellBorder: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: '#d5dde6', paddingLeft: 14 },
+  statIcon: { width: 22, alignItems: 'center', justifyContent: 'center' },
   statValue: { fontSize: 15.5, fontWeight: '800', color: Colors.text },
   statLabel: { fontSize: 11, color: Colors.textMuted, marginTop: 1, fontWeight: '500' },
 
@@ -831,8 +1083,9 @@ const styles = StyleSheet.create({
   influenceValue: { fontSize: 24, fontWeight: '800', color: Colors.white },
   influenceText: { fontSize: 12.5, color: 'rgba(255,255,255,0.92)', lineHeight: 18, marginTop: 4 },
   influenceIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.22)', alignItems: 'center', justifyContent: 'center' },
-  influenceEmpty: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  influenceEmptyIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(91,155,213,0.14)', alignItems: 'center', justifyContent: 'center' },
+  // Info note, not a card: flat tint, no shadow, so it doesn't read as tappable.
+  influenceEmpty: { flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: 'rgba(91,155,213,0.08)', borderRadius: 18, paddingHorizontal: 16, paddingVertical: 14 },
+  influenceEmptyIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.white, alignItems: 'center', justifyContent: 'center' },
   influenceEmptyTitle: { fontSize: 14.5, fontWeight: '700', color: Colors.text },
   influenceEmptyText: { fontSize: 12, color: Colors.textMuted, lineHeight: 17, marginTop: 3 },
 
@@ -959,22 +1212,20 @@ const styles = StyleSheet.create({
   activityLabel: { fontSize: 11, color: Colors.textMuted, fontWeight: '600', marginTop: 3 },
 
   // Emergency resources
-  resourceRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12 },
+  resourceCard: { paddingVertical: 8, paddingHorizontal: 8 },
+  resourceRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, paddingHorizontal: 12, borderRadius: 14, minHeight: 56 },
+  // Shared press feedback for every tappable row (emergency, milestones).
+  rowPressed: { backgroundColor: '#eef4fb', transform: [{ scale: 0.985 }] },
   resourceIcon: { width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   resourceTitle: { fontSize: 14.5, fontWeight: '700', color: Colors.text },
   resourceSub: { fontSize: 12, color: Colors.textMuted, marginTop: 1 },
   callBtn: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
-  resourceNote: { fontSize: 11.5, color: Colors.textLight, lineHeight: 17, marginTop: 12, fontStyle: 'italic' },
+  resourceNote: { fontSize: 11.5, color: Colors.textLight, lineHeight: 17, marginTop: 8, marginHorizontal: 12, marginBottom: 8, fontStyle: 'italic' },
 
   // Milestones
-  milestoneRow: { flexDirection: 'row', gap: 14, paddingVertical: 14, alignItems: 'center' },
-  milestoneIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  milestoneIconDone: { backgroundColor: 'rgba(122,184,154,0.18)' },
-  milestoneIconTodo: { backgroundColor: Colors.bg },
-  milestoneTitle: { fontSize: 14, fontWeight: '700', color: Colors.text },
-  milestoneSub: { fontSize: 11.5, color: Colors.textMuted, marginTop: 1 },
-  milestoneTrack: { height: 4, borderRadius: 2, backgroundColor: Colors.bg, marginTop: 8, overflow: 'hidden' },
-  milestoneFill: { height: '100%', borderRadius: 2 },
-  milestonePct: { fontSize: 12, fontWeight: '700', color: Colors.textMuted, minWidth: 34, textAlign: 'right' },
-  milestoneDone: { width: 24, height: 24, borderRadius: 12, backgroundColor: Colors.secondary, alignItems: 'center', justifyContent: 'center' },
+  sectionHead: { flexDirection: 'row', alignItems: 'flex-end' },
+  seeAll: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44, paddingHorizontal: 10, borderRadius: 14 },
+  seeAllText: { fontSize: 13, fontWeight: '700', color: Colors.primaryDark },
+  pickBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 44, marginTop: 6, borderRadius: 14, backgroundColor: 'rgba(217,154,58,0.10)' },
+  pickText: { fontSize: 13, fontWeight: '700', color: '#a8701f' },
 });

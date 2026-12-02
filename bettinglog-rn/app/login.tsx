@@ -17,7 +17,9 @@ import Svg, { Circle, Path } from 'react-native-svg';
 import { Colors } from '@/constants/colors';
 import { Logo } from '@/components/ui/Logo';
 import { useAuth } from '@/hooks/useAuth';
-import { signUpWithEmail, signInWithGoogle, friendlyAuthError } from '@/services/auth.service';
+import { signUpWithEmail, signInWithGoogle, friendlyAuthError, updateProfile } from '@/services/auth.service';
+import { usernameProblem, emailProblem, passwordProblem } from '@/utils/profileEdits';
+import { PasswordRules } from '@/components/ui/PasswordRules';
 
 type AuthMode = 'login' | 'signup';
 
@@ -35,9 +37,11 @@ export default function LoginScreen() {
   const [mode, setMode] = useState<AuthMode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [username, setUsername] = useState('');
   const [firstName, setFirstName] = useState('');
   const [middleName, setMiddleName] = useState('');
   const [lastName, setLastName] = useState('');
+  const [confirm, setConfirm] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,6 +49,11 @@ export default function LoginScreen() {
   const { signIn } = useAuth();
 
   const handleSubmit = async () => {
+    const badEmail = emailProblem(email);
+    if (badEmail) {
+      setError(badEmail);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -52,18 +61,24 @@ export default function LoginScreen() {
         await signIn(email.trim(), password);
         router.replace('/(tabs)/home');
       } else {
-        if (!firstName.trim() || !lastName.trim()) {
-          setError('First and last name are required.');
+        const problem =
+          usernameProblem(username) ??
+          passwordProblem(password) ??
+          (confirm !== password ? 'Passwords don’t match.' : null);
+        if (problem || !firstName.trim() || !lastName.trim()) {
+          setError(problem ?? 'First and last name are required.');
           setLoading(false);
           return;
         }
         // New account: capture the name, then onboarding collects the rest.
         await signUpWithEmail(email.trim(), password, {
+          username,
           firstName,
           middleName,
           lastName,
         });
         await signIn(email.trim(), password);
+        await updateProfile({ username }).catch(() => {}); // metadata already has it
         router.replace('/onboarding/problem');
       }
     } catch (e: any) {
@@ -138,6 +153,19 @@ export default function LoginScreen() {
                 {mode === 'signup' && (
                   <>
                     <View style={styles.field}>
+                      <Text style={styles.label}>USERNAME</Text>
+                      <TextInput
+                        style={styles.input}
+                        value={username}
+                        onChangeText={setUsername}
+                        placeholder="Choose a username"
+                        placeholderTextColor={Colors.textLight}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        maxLength={20}
+                      />
+                    </View>
+                    <View style={styles.field}>
                       <Text style={styles.label}>FIRST NAME</Text>
                       <TextInput
                         style={styles.input}
@@ -211,12 +239,35 @@ export default function LoginScreen() {
                       <EyeIcon open={showPass} color={Colors.textMuted} />
                     </TouchableOpacity>
                   </View>
+                  {mode !== 'login' && (
+                    <PasswordRules password={password} />
+                  )}
                   {mode === 'login' && (
                     <TouchableOpacity style={styles.forgotWrap} onPress={() => router.push('/forgot-password')} hitSlop={8} activeOpacity={0.6} accessibilityRole="button" accessibilityLabel="Forgot password">
                       <Text style={styles.forgot}>Forgot password</Text>
                     </TouchableOpacity>
                   )}
                 </View>
+
+                {mode !== 'login' && (
+                  <View style={styles.field}>
+                    <Text style={styles.label}>CONFIRM PASSWORD</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={confirm}
+                      onChangeText={setConfirm}
+                      placeholder="Re-enter your password"
+                      placeholderTextColor={Colors.textLight}
+                      secureTextEntry={!showPass}
+                      accessibilityLabel="Confirm password"
+                    />
+                    {confirm.length > 0 && (
+                      <Text style={[styles.match, confirm === password && styles.matchOk]}>
+                        {confirm === password ? '✓  Passwords match' : '✕  Passwords don’t match'}
+                      </Text>
+                    )}
+                  </View>
+                )}
 
                 {error && <Text style={styles.error}>{error}</Text>}
 
@@ -320,6 +371,8 @@ const styles = StyleSheet.create({
   },
   passwordWrap: { position: 'relative', justifyContent: 'center' },
   passwordInput: { paddingRight: 48 },
+  match: { marginTop: 6, fontSize: 12, color: '#c53030' },
+  matchOk: { color: Colors.secondaryDark, fontWeight: '600' },
   eyeBtn: { position: 'absolute', right: 12, top: 0, bottom: 0, justifyContent: 'center', paddingHorizontal: 2 },
   forgotWrap: { alignSelf: 'flex-end', marginTop: 8 },
   forgot: { fontSize: 13, color: Colors.primary, fontWeight: '500' },

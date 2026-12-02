@@ -1,4 +1,3 @@
-import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { supabase } from '@/services/supabase';
 import type { NotificationKind, NotificationPreferences } from '@/types/notification';
@@ -6,24 +5,21 @@ import type { NotificationKind, NotificationPreferences } from '@/types/notifica
 // All local-notification plumbing lives here: permission, the recurring
 // weekly-check-in reminder, immediate alerts (the "alarm" for a bad weekly
 // score), quiet hours, and persistence of preferences + a log of what was
-// sent. Web has no local notifications - every call degrades to a no-op.
+// sent.
 
 const WEEKLY_REMINDER_ID = 'weekly-checkin-reminder';
-const IS_WEB = Platform.OS === 'web';
+const DAILY_REMINDER_ID = 'daily-checkin-reminder';
 
 // Show alerts even while the app is foregrounded.
-if (!IS_WEB) {
-  Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowAlert: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-    }),
-  });
-}
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+  }),
+});
 
 export async function requestNotificationPermission(): Promise<boolean> {
-  if (IS_WEB) return false;
   const existing = await Notifications.getPermissionsAsync();
   if (existing.granted) return true;
   const asked = await Notifications.requestPermissionsAsync();
@@ -53,7 +49,6 @@ export function isWithinQuietHours(
 
 // Recurring reminder every Sunday 7 PM local time (expo weekday: 1 = Sunday).
 export async function scheduleWeeklyCheckinReminder(): Promise<void> {
-  if (IS_WEB) return;
   const granted = await requestNotificationPermission();
   if (!granted) return;
 
@@ -61,8 +56,8 @@ export async function scheduleWeeklyCheckinReminder(): Promise<void> {
   await Notifications.scheduleNotificationAsync({
     identifier: WEEKLY_REMINDER_ID,
     content: {
-      title: 'Weekly check-in 📋',
-      body: 'Five quick questions about your week. It takes one minute.',
+      title: 'Weekly check-in',
+      body: 'Ten quick questions about how you have been feeling. It takes a few minutes.',
       data: { route: '/weekly-checkin' },
     },
     trigger: {
@@ -75,8 +70,30 @@ export async function scheduleWeeklyCheckinReminder(): Promise<void> {
 }
 
 export async function cancelWeeklyCheckinReminder(): Promise<void> {
-  if (IS_WEB) return;
   await Notifications.cancelScheduledNotificationAsync(WEEKLY_REMINDER_ID);
+}
+
+// ── Daily reminder ──────────────────────────────────────────────
+
+// Every day at 8 PM local time: a gentle nudge to log the day.
+export async function scheduleDailyReminder(): Promise<void> {
+  const granted = await requestNotificationPermission();
+  if (!granted) return;
+
+  await cancelDailyReminder();
+  await Notifications.scheduleNotificationAsync({
+    identifier: DAILY_REMINDER_ID,
+    content: {
+      title: 'How was today?',
+      body: 'Take a minute to check in - bet-free or not, logging it honestly counts.',
+      data: { route: '/(tabs)/home' },
+    },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour: 20, minute: 0 },
+  });
+}
+
+export async function cancelDailyReminder(): Promise<void> {
+  await Notifications.cancelScheduledNotificationAsync(DAILY_REMINDER_ID);
 }
 
 // ── Immediate alert ─────────────────────────────────────────────
@@ -88,7 +105,6 @@ export async function sendImmediateAlert(
   body: string,
   prefs?: Pick<NotificationPreferences, 'quietStart' | 'quietEnd'>,
 ): Promise<boolean> {
-  if (IS_WEB) return false;
   if (prefs && isWithinQuietHours(prefs)) return false;
   const granted = await requestNotificationPermission();
   if (!granted) return false;
@@ -146,7 +162,10 @@ export async function saveNotificationPreferences(
   });
   if (error) throw error;
 
-  // Keep the OS-level schedule consistent with the saved preference.
+  // Keep the OS-level schedules consistent with the saved preferences.
+  // `checklist` is the daily check-in reminder.
   if (prefs.weeklyCheckin) await scheduleWeeklyCheckinReminder();
   else await cancelWeeklyCheckinReminder();
+  if (prefs.checklist) await scheduleDailyReminder();
+  else await cancelDailyReminder();
 }

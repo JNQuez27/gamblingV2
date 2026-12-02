@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AuthProvider, useAuth } from '@/providers/auth-provider';
 import * as outbox from '@/services/outbox';
 import { saveSnapshot, loadSnapshot } from '@/services/offlineCache';
@@ -17,9 +18,10 @@ import * as assessmentService from '@/services/assessment.service';
 import * as tbpService from '@/services/tbp.service';
 import * as streakService from '@/services/streak.service';
 import * as checkinService from '@/services/checkin.service';
+import * as activityService from '@/services/activity.service';
 import * as influenceService from '@/services/influence.service';
 import { getTheoryProfile } from '@/services/auth.service';
-import { startMonitoring, stopMonitoring } from '@/services/gamblingDetection.service';
+import { startMonitoring, stopMonitoring, detachMonitoring, drainPendingDetections } from '@/services/gamblingDetection.service';
 
 import { buildSpendingSummary, weeklySpendByDay } from '@/utils/spendingEngine';
 import { rankApps } from '@/utils/ranking';
@@ -27,6 +29,8 @@ import { averageOpensPerDay, classifyUsage } from '@/utils/thresholdEngine';
 import { defaultTBPSteps } from '@/utils/tbpTemplates';
 import { scorePGSI } from '@/utils/scoring';
 import { computeInfluence } from '@/utils/influence';
+
+const spendResetKey = (userId: string) => `spend-reset-at:${userId}`;
 import { todayKey, daysBetween, weekStartKey } from '@/utils/date';
 import { SEED_IDS } from '@/constants/seedIds';
 
@@ -55,13 +59,14 @@ interface AppContextValue {
   spendingSummary: SpendingSummary | null;
   weeklySpendBars: number[];          // ₱ per day, Mon..Sun of the current week
   updateSpendingLimit: (limit: number) => Promise<void>;
+  resetSpending: () => Promise<void>;
   logSpend: (amount: number, note?: string) => Promise<void>;
 
   // Gambling usage
   topGamblingApps: RankedApp[];
   usageBand: UsageBand;               // Law-of-Exercise band over the last 7 days
   usageLogs: GamblingUsageLog[];      // raw open events (visit history)
-  logGamblingOpen: (appName: string) => Promise<void>;
+  logGamblingOpen: (appName: string, at?: number) => Promise<void>;
 
   // App influence (README §10.4) - first tracked week vs now; null until
   // there is at least one full week of history to compare against.
@@ -74,6 +79,12 @@ interface AppContextValue {
 
   // Weekly check-in
   weeklyCheckinDue: boolean;
+  latestK10: { score: number; date: string } | null; // newest distress check-in
+  k10History: { score: number; date: string }[];      // all check-ins, newest first
+
+  // Visualized wagers ("What's the bet really worth?"), all time.
+  visualizedWagers: { amount: number; createdAt: string }[];
+  logVisualizedWager: (amount: number) => Promise<void>;
   submitWeeklyCheckin: (responses: Record<string, number>, score: number) => Promise<void>;
 
   // TBP - the plan belongs to the user: they can seed the suggested steps,
@@ -103,6 +114,7 @@ const defaults: AppContextValue = {
   spendingSummary: null,
   weeklySpendBars: Array(7).fill(0),
   updateSpendingLimit: async () => {},
+  resetSpending: async () => {},
   logSpend: async () => {},
   topGamblingApps: [],
   usageBand: 'controlled',
@@ -113,6 +125,10 @@ const defaults: AppContextValue = {
   latestAssessment: undefined,
   submitPGSI: async () => {},
   weeklyCheckinDue: false,
+  latestK10: null,
+  k10History: [],
+  visualizedWagers: [],
+  logVisualizedWager: async () => {},
   submitWeeklyCheckin: async () => {},
   theoreticalBehaviorPlan: [],
   startBehaviorPlan: async () => {},
@@ -158,6 +174,8 @@ interface Snapshot {
   streak: number;
   streakMarked: boolean;
   weeklyCheckinDue: boolean;
+  k10History: { score: number; date: string }[];
+  visualizedWagers: { amount: number; createdAt: string }[];
   readinessStage: ReadinessStage;
   moralReasoningLevel: MoralReasoningLevel;
 }
@@ -182,6 +200,8 @@ const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children })
   const [streak, setStreak] = useState(0);
   const [streakMarked, setStreakMarked] = useState(false);
   const [weeklyCheckinDue, setWeeklyCheckinDue] = useState(false);
+  const [k10History, setK10History] = useState<{ score: number; date: string }[]>([]);
+  const [visualizedWagers, setVisualizedWagers] = useState<{ amount: number; createdAt: string }[]>([]);
   const [readinessStage, setReadinessStage] = useState<ReadinessStage>('contemplation');
   const [moralReasoningLevel, setMoralReasoningLevel] =
     useState<MoralReasoningLevel>('pre-conventional');
@@ -201,7 +221,7 @@ const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children })
   // display snapshot. Throws if the network is unavailable - the caller then
   // falls back to the cached snapshot so the app stays fully viewable offline.
   const fetchSnapshot = async (userId: string): Promise<Snapshot> => {
-    const [entries, limit, logs, usage, assessments, steps, streakState, checkinDue, theory] =
+    const [entries, limit, logs, usage, assessments, steps, streakState, checkins, theory, wagers] =
       await Promise.all([
         diaryService.getDiaryEntries(),
         spendingService.getSpendingLimit(),
@@ -210,12 +230,17 @@ const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children })
         assessmentService.getAssessments(),
         tbpService.getTBPSteps(),
         streakService.getStreak(),
-        checkinService.isCheckinDue(),
+        checkinService.getWeeklyCheckins(), // newest week first
         getTheoryProfile(),
+        // Table from migration 0013; until it's applied, just show none.
+        activityService.getVisualizedWagers().catch(() => []),
       ]);
 
     const limitAmount = limit?.limitAmount ?? 0;
-    const summary = buildSpendingSummary(limitAmount, logs, limit?.currency ?? 'PHP');
+    // "Reset limit" starts the spent total from zero; logs are kept in the DB.
+    const resetAt = Number(await AsyncStorage.getItem(spendResetKey(userId)).catch(() => null)) || 0;
+    const sinceReset = resetAt ? logs.filter((l) => new Date(l.loggedAt).getTime() >= resetAt) : logs;
+    const summary = buildSpendingSummary(limitAmount, sinceReset, limit?.currency ?? 'PHP');
 
     // Law of Exercise: how reinforced is the opening habit right now?
     // Average opens/day over the trailing 7 days (by current date).
@@ -225,7 +250,7 @@ const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children })
     );
     const totalOpens = last7.reduce((sum, u) => sum + u.openCount, 0);
 
-    const weekBars = weeklySpendByDay(logs);
+    const weekBars = weeklySpendByDay(sinceReset);
 
     // §10.4 - stock this week's metrics in influence_snapshots, then compare
     // the first tracked week against now. A failure here (offline, migration
@@ -273,7 +298,9 @@ const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children })
       theoreticalBehaviorPlan: steps,
       streak: streakState.currentCount,
       streakMarked: streakState.markedToday,
-      weeklyCheckinDue: checkinDue,
+      weeklyCheckinDue: checkins[0]?.weekStart !== weekStartKey(),
+      k10History: checkins.map((c) => ({ score: c.summaryScore, date: c.createdAt })),
+      visualizedWagers: wagers,
       readinessStage: (theory?.readinessStage as ReadinessStage) ?? 'contemplation',
       moralReasoningLevel: (theory?.moralReasoningLevel as MoralReasoningLevel) ?? 'pre-conventional',
     };
@@ -296,6 +323,8 @@ const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children })
     setStreak(s.streak);
     setStreakMarked(s.streakMarked);
     setWeeklyCheckinDue(s.weeklyCheckinDue);
+    setK10History(s.k10History ?? []); // older cached snapshots lack it
+    setVisualizedWagers(s.visualizedWagers ?? []);
     setReadinessStage(s.readinessStage);
     setMoralReasoningLevel(s.moralReasoningLevel);
   };
@@ -314,7 +343,9 @@ const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children })
       case 'spend.limit':
         await spendingService.setSpendingLimit(p.userId, { limitAmount: p.limitAmount, period: 'monthly', currency: 'PHP' }); break;
       case 'usage.open':
-        await usageService.logGamblingOpen(p.userId, p.appName, p.date); break;
+        await usageService.logGamblingOpen(p.userId, p.appName, p.date, 0, p.createdAt); break;
+      case 'wager.visualize':
+        await activityService.logVisualizedWager(p.userId, p.amount, p.at); break;
       case 'checkin.submit':
         await checkinService.submitWeeklyCheckin(p.userId, p.responses, p.score); break;
       case 'pgsi.submit':
@@ -383,18 +414,26 @@ const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children })
       userId: user.id,
       getSpendingSummary: () => spendingSummaryRef.current,
       getStreak: () => streakRef.current,
-      onDetected: () => { refresh(); },
+      logOpen: (name, at) => logOpenRef.current(name, at),
     });
-    return () => stopMonitoring();
+    return () => detachMonitoring(); // app closing: protection keeps running natively
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  // Signed out (was signed in, now not): stop the native protection services.
+  const hadUser = useRef(false);
+  useEffect(() => {
+    if (hadUser.current && !user) stopMonitoring();
+    hadUser.current = !!user;
+  }, [user]);
 
   // Auto-sync: whenever the app returns to the foreground, push any writes that
   // were queued while offline and pull fresh data. refresh() flushes the outbox
   // first, so coming back online (or just reopening the app) syncs everything.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && user) refresh();
+      // Log anything the native monitor caught while the app was closed, then sync.
+      if (state === 'active' && user) drainPendingDetections().finally(() => refresh());
     });
     return () => sub.remove();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -418,16 +457,25 @@ const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children })
         if (alive) setIsOffline(true);
       }
     };
-    probe();
-    const id = setInterval(() => {
-      if (AppState.currentState === 'active') probe();
-    }, 8000);
-    const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') probe();
+    // Battery: the 8 s timer only exists while the app is on screen.
+    let id: ReturnType<typeof setInterval> | null = null;
+    const startTimer = () => {
+      if (id) clearInterval(id);
+      probe();
+      id = setInterval(probe, 8000);
+    };
+    const stopTimer = () => {
+      if (id) clearInterval(id);
+      id = null;
+    };
+    if (AppState.currentState === 'active') startTimer();
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') startTimer();
+      else stopTimer();
     });
     return () => {
       alive = false;
-      clearInterval(id);
+      stopTimer();
       sub.remove();
     };
   }, []);
@@ -461,6 +509,18 @@ const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children })
     }
   };
 
+  // Clears the limit and restarts the spent total (and its "could have been")
+  // from now. Spending logs stay in the database for the study.
+  // ponytail: reset point is per device (AsyncStorage); move to spending_limits if it must sync across phones.
+  const resetSpending = async () => {
+    if (!user) return;
+    await AsyncStorage.setItem(spendResetKey(user.id), String(Date.now()));
+    setCurrentSpend(0);
+    setSpendingSummary(buildSpendingSummary(0, [], 'PHP'));
+    setWeeklySpendBars(weeklySpendByDay([]));
+    await updateSpendingLimit(0);
+  };
+
   const logSpend = async (amount: number, note?: string) => {
     if (!user) return;
     try {
@@ -473,17 +533,23 @@ const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children })
     }
   };
 
-  const logGamblingOpen = async (appName: string) => {
+  // `at` = when it happened (epoch ms) for detections logged after the fact;
+  // defaults to now. Offline → queued in the outbox, never lost.
+  const logGamblingOpen = async (appName: string, at?: number) => {
     if (!user) return;
-    const date = todayKey();
+    const when = at ? new Date(at) : new Date();
+    const date = todayKey(when);
+    const createdAt = at ? when.toISOString() : undefined;
     try {
-      await usageService.logGamblingOpen(user.id, appName, date);
+      await usageService.logGamblingOpen(user.id, appName, date, 0, createdAt);
       await refresh();
     } catch (e) {
       if (!isOfflineError(e)) throw e;
-      await outbox.enqueue('usage.open', { userId: user.id, appName, date });
+      await outbox.enqueue('usage.open', { userId: user.id, appName, date, createdAt });
     }
   };
+  const logOpenRef = useRef(logGamblingOpen);
+  logOpenRef.current = logGamblingOpen;
 
   // Persist today's outcome: clean extends the streak, a slip resets it.
   const markStreak = async (clean: boolean) => {
@@ -500,6 +566,19 @@ const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children })
     }
   };
 
+  // Save an amount checked in "What's the bet really worth?" (queued offline).
+  const logVisualizedWager = async (amount: number) => {
+    if (!user || amount <= 0) return;
+    const at = new Date().toISOString();
+    setVisualizedWagers((prev) => [...prev, { amount, createdAt: at }]);
+    try {
+      await activityService.logVisualizedWager(user.id, amount, at);
+    } catch (e) {
+      if (!isOfflineError(e)) return; // e.g. table not migrated yet - keep it local only
+      await outbox.enqueue('wager.visualize', { userId: user.id, amount, at });
+    }
+  };
+
   const submitWeeklyCheckin = async (responses: Record<string, number>, score: number) => {
     if (!user) return;
     try {
@@ -509,6 +588,7 @@ const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children })
       await outbox.enqueue('checkin.submit', { userId: user.id, responses, score });
     }
     setWeeklyCheckinDue(false);
+    setK10History((prev) => [{ score, date: new Date().toISOString() }, ...prev]);
   };
 
   // Score and persist a full 9-item PGSI run (per-item responses included).
@@ -593,6 +673,7 @@ const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children })
     spendingSummary,
     weeklySpendBars,
     updateSpendingLimit,
+    resetSpending,
     logSpend,
     topGamblingApps,
     usageBand,
@@ -603,6 +684,10 @@ const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children })
     latestAssessment: assessmentResults[0],
     submitPGSI,
     weeklyCheckinDue,
+    latestK10: k10History[0] ?? null,
+    k10History,
+    visualizedWagers,
+    logVisualizedWager,
     submitWeeklyCheckin,
     theoreticalBehaviorPlan,
     startBehaviorPlan,

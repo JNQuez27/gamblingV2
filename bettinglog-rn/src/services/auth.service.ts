@@ -25,6 +25,8 @@ function toAuthUser(id: string, email: string, createdAt: string | null, p: any)
     middleName: middle,
     lastName: last,
     displayName: p.display_name ?? fullName(first, middle, last),
+    username: p.username ?? null,
+    fieldChangedAt: p.field_changed_at ?? {},
     birthdate: p.birthdate ?? null,
     gender: p.gender ?? null,
     avatarUrl: p.avatar_url ?? null,
@@ -53,6 +55,7 @@ export async function signInWithEmail(email: string, password: string) {
 }
 
 export interface SignUpNames {
+  username: string;
   firstName: string;
   middleName?: string;
   lastName: string;
@@ -63,6 +66,7 @@ export async function signUpWithEmail(email: string, password: string, names?: S
   // the app writes the profiles row.
   const meta = names
     ? {
+        username: names.username.trim(),
         first_name: names.firstName.trim(),
         middle_name: names.middleName?.trim() || null,
         last_name: names.lastName.trim(),
@@ -209,12 +213,11 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
   const session = sessionData.session;
   if (!session) return null;
 
-  // If migration 0005 hasn't run yet, the new columns don't exist and this
-  // select errors - fall back to null so names still come from auth metadata
-  // and the app keeps working instead of bouncing the user to login.
+  // select('*') so a not-yet-run migration (missing columns) doesn't error;
+  // on any error fall back to auth metadata so the app keeps working.
   const { data: profileData, error: profileErr } = await supabase
     .from('profiles')
-    .select('first_name, middle_name, last_name, display_name, avatar_url, birthdate, gender')
+    .select('*')
     .eq('id', session.user.id)
     .maybeSingle();
   const profile = profileErr ? null : profileData;
@@ -228,6 +231,9 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
   const oauthLast = oauthParts.length > 1 ? oauthParts[oauthParts.length - 1] : null;
 
   const merged = {
+    // Google sign-ins have no username: the greeting falls back to first name.
+    username: profile?.username ?? meta.username ?? null,
+    field_changed_at: profile?.field_changed_at ?? {},
     first_name: profile?.first_name ?? meta.first_name ?? oauthFirst,
     middle_name: profile?.middle_name ?? meta.middle_name ?? null,
     last_name: profile?.last_name ?? meta.last_name ?? oauthLast,
@@ -249,6 +255,8 @@ export async function getMyBio(): Promise<string> {
 }
 
 export interface ProfileUpdate {
+  username?: string;
+  fieldChangedAt?: Record<string, string>;
   firstName?: string;
   middleName?: string | null;
   lastName?: string;
@@ -270,6 +278,9 @@ export async function updateProfile(u: ProfileUpdate): Promise<void> {
   if (u.birthdate !== undefined) row.birthdate = u.birthdate;
   if (u.gender !== undefined) row.gender = u.gender;
   if (u.bio !== undefined) row.bio = u.bio;
+  // '' (not null) when cleared, so it doesn't fall back to the sign-up value.
+  if (u.username !== undefined) row.username = u.username.trim();
+  if (u.fieldChangedAt !== undefined) row.field_changed_at = u.fieldChangedAt;
   // Keep display_name in sync whenever the name is edited (all parts supplied).
   if (u.firstName !== undefined) row.display_name = fullName(u.firstName, u.middleName, u.lastName);
 

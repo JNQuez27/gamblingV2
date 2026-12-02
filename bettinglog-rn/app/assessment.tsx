@@ -7,6 +7,7 @@ import { PGSI_ITEMS, PGSI_SCALE } from '@/constants/pgsi';
 import { scorePGSI, type ScoredResult } from '@/utils/scoring';
 import { useAppContext } from '@/hooks/useAppContext';
 import BackHeader from '@/components/ui/BackHeader';
+import CrisisCallButton from '@/components/ui/CrisisCallButton';
 
 // PGSI re-take (README §10.4): the same 9 items as the onboarding baseline,
 // re-run on demand. The saved session (is_baseline = false) becomes the
@@ -62,19 +63,12 @@ export default function AssessmentScreen() {
             consider talking it through with a professional.
           </Text>
 
-          {submitted.riskLevel === 'severe' && (
-            <TouchableOpacity
-              style={styles.consultBtn}
-              onPress={() => router.replace('/consultation')}
-              activeOpacity={0.85}
-            >
-              <Text style={styles.consultBtnText}>💬 Start a consultation</Text>
-            </TouchableOpacity>
-          )}
-
-          <TouchableOpacity style={styles.doneBtn} onPress={() => router.back()} activeOpacity={0.85}>
+          {/* Done leads; the crisis line is offered quietly underneath, not pushed. */}
+          <TouchableOpacity style={styles.doneBtn} onPress={() => router.back()} activeOpacity={0.85} accessibilityRole="button">
             <Text style={styles.doneBtnText}>Done</Text>
           </TouchableOpacity>
+
+          {submitted.riskLevel === 'severe' && <CrisisCallButton />}
         </View>
       </SafeAreaView>
     );
@@ -82,8 +76,9 @@ export default function AssessmentScreen() {
 
   return (
     <SafeAreaView style={styles.root}>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <BackHeader title="PGSI Self-Check" />
+      <BackHeader title="PGSI Self-Check" />
+      {/* Child 1 (the progress bar) sticks to the top while the questions scroll. */}
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} stickyHeaderIndices={[1]}>
         <Text style={styles.subtitle}>
           The same 9 questions from your baseline, about the past 12 months.
           Answer honestly - the point is to see your own trend, not to score well.
@@ -148,7 +143,8 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Colors.bg },
   scroll: { padding: 24, paddingBottom: 32 },
   subtitle: { fontSize: 15, color: Colors.textMuted, lineHeight: 22, marginBottom: 20 },
-  progressWrap: { marginBottom: 18 },
+  // Sticky: solid background, full-width so questions slide under it.
+  progressWrap: { backgroundColor: Colors.bg, marginHorizontal: -24, paddingHorizontal: 24, paddingVertical: 10, marginBottom: 8, zIndex: 1 },
   progressLabel: { fontSize: 12, fontWeight: '700', color: Colors.primaryDark, marginBottom: 6 },
   progressLabelDone: { color: Colors.secondaryDark },
   progressTrack: { height: 8, borderRadius: 999, backgroundColor: 'rgba(91,155,213,0.12)', overflow: 'hidden' },
@@ -171,8 +167,6 @@ const styles = StyleSheet.create({
   resultCategory: { fontSize: 16, fontWeight: '700', color: Colors.primaryDark },
   resultMsg: { fontSize: 15, color: Colors.textMuted, textAlign: 'center', lineHeight: 22 },
   resultNote: { fontSize: 12.5, color: Colors.textLight, textAlign: 'center', lineHeight: 18, marginTop: 4 },
-  consultBtn: { backgroundColor: Colors.primary, borderRadius: 16, paddingVertical: 15, paddingHorizontal: 28, marginTop: 10 },
-  consultBtnText: { color: Colors.white, fontSize: 15, fontWeight: '700' },
-  doneBtn: { paddingVertical: 12, paddingHorizontal: 28 },
-  doneBtnText: { color: Colors.textMuted, fontSize: 14, fontWeight: '600', textDecorationLine: 'underline' },
+  doneBtn: { backgroundColor: Colors.primary, borderRadius: 16, minHeight: 48, justifyContent: 'center', paddingHorizontal: 48, marginTop: 10 },
+  doneBtnText: { color: Colors.white, fontSize: 15, fontWeight: '700' },
 });

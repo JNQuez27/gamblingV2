@@ -1,15 +1,15 @@
 // Adds a <queries> entry for every androidPackage in the gambling catalog
-// (constants/gamblingApps.ts), so PackageManager can see those packages on
+// (src/constants/gamblingApps.ts), so PackageManager can see those packages on
 // Android 11+ without the Play-restricted QUERY_ALL_PACKAGES permission.
 const { withAndroidManifest } = require('expo/config-plugins');
 const fs = require('fs');
 const path = require('path');
 
 // The catalog is TypeScript, which a config plugin can't import, so pull the
-// package names out with a regex. Keeps constants/gamblingApps.ts the single
+// package names out with a regex. Keeps src/constants/gamblingApps.ts the single
 // source of truth.
 function readGamblingPackages(projectRoot) {
-  const catalogPath = path.join(projectRoot, 'constants', 'gamblingApps.ts');
+  const catalogPath = path.join(projectRoot, 'src', 'constants', 'gamblingApps.ts');
   const source = fs.readFileSync(catalogPath, 'utf8');
   return [...source.matchAll(/androidPackage:\s*'([^']+)'/g)].map((m) => m[1]);
 }
@@ -29,6 +29,20 @@ module.exports = function withGamblingAppQueries(config) {
       if (!existing.has(pkg)) {
         queries.package.push({ $: { 'android:name': pkg } });
       }
+    }
+    // Launcher-app visibility for keyword detection (getLaunchableApps):
+    // lets PackageManager list apps that have a home-screen icon, without the
+    // Play-restricted QUERY_ALL_PACKAGES permission.
+    if (!Array.isArray(queries.intent)) queries.intent = [];
+    const hasLauncher = queries.intent.some(
+      (i) => i.action?.[0]?.$?.['android:name'] === 'android.intent.action.MAIN' &&
+        i.category?.[0]?.$?.['android:name'] === 'android.intent.category.LAUNCHER',
+    );
+    if (!hasLauncher) {
+      queries.intent.push({
+        action: [{ $: { 'android:name': 'android.intent.action.MAIN' } }],
+        category: [{ $: { 'android:name': 'android.intent.category.LAUNCHER' } }],
+      });
     }
     return config;
   });

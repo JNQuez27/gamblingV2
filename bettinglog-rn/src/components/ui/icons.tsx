@@ -10,16 +10,17 @@ export type IconProps = {
   size?: number;
   color?: string;
   strokeWidth?: number;
+  fill?: string; // solid fill (e.g. a selected star); default outline only
 };
 
 const D = { size: 20, color: '#2d3748', strokeWidth: 2 };
 
-function frameProps({ size = D.size, color = D.color, strokeWidth = D.strokeWidth }: IconProps) {
+function frameProps({ size = D.size, color = D.color, strokeWidth = D.strokeWidth, fill = 'none' }: IconProps) {
   return {
     width: size,
     height: size,
     viewBox: '0 0 24 24',
-    fill: 'none' as const,
+    fill,
     stroke: color,
     strokeWidth,
     strokeLinecap: 'round' as const,
@@ -106,6 +107,19 @@ export function IconUsers(p: IconProps) {
       <Circle cx="9" cy="7" r="4" />
       <Path d="M23 21v-2a4 4 0 0 0-3-3.87" />
       <Path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </Svg>
+  );
+}
+
+// A sheet of paper with lines (folded corner) - used for "history / past results".
+export function IconFileText(p: IconProps) {
+  return (
+    <Svg {...frameProps(p)}>
+      <Path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <Path d="M14 2v6h6" />
+      <Path d="M16 13H8" />
+      <Path d="M16 17H8" />
+      <Path d="M10 9H8" />
     </Svg>
   );
 }
@@ -496,6 +510,24 @@ export function IconLock(p: IconProps) {
     <Svg {...frameProps(p)}>
       <Rect x="3" y="11" width="18" height="11" rx="2" />
       <Path d="M7 11V7a5 5 0 0 1 10 0v4" />
+    </Svg>
+  );
+}
+
+export function IconSearch(p: IconProps) {
+  return (
+    <Svg {...frameProps(p)}>
+      <Circle cx="11" cy="11" r="8" />
+      <Path d="m21 21-4.3-4.3" />
+    </Svg>
+  );
+}
+
+export function IconMapPin(p: IconProps) {
+  return (
+    <Svg {...frameProps(p)}>
+      <Path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+      <Circle cx="12" cy="10" r="3" />
     </Svg>
   );
 }

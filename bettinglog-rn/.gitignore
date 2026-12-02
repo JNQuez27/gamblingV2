@@ -47,3 +47,6 @@ docs/
 
 expo-env.d.ts
 # @end expo-cli
+
+# study data exports (participant data - never commit)
+docs/exports/

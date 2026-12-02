@@ -4,16 +4,24 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Colors } from '@/constants/colors';
 import BackHeader from '@/components/ui/BackHeader';
 import { GAMBLING_APP_PRESETS } from '@/constants/gamblingApps';
-import { getChosenApps, saveChosenApps, OTHERS } from '@/services/gamblingProfile';
+import { getChosenApps, saveChosenApps, getOtherApps, saveOtherApps, OTHERS } from '@/services/gamblingProfile';
+import OtherAppsInput, { cleanOtherApps } from '@/components/ui/OtherAppsInput';
 
 // Lets the user update which apps they use after onboarding. Drives the Learn
 // screen's focus. Saves on every change so there's no "unsaved" state.
 export default function GamblingAppsSettingsScreen() {
   const [selected, setSelected] = useState<string[]>([]);
+  const [others, setOthers] = useState<string[]>([]);
 
   useEffect(() => {
     getChosenApps().then(setSelected).catch(() => {});
+    getOtherApps().then(setOthers).catch(() => {});
   }, []);
+
+  const changeOthers = (v: string[]) => {
+    setOthers(v);
+    saveOtherApps(cleanOtherApps(v)).catch(() => {});
+  };
 
   const toggle = (name: string) => {
     setSelected((prev) => {
@@ -28,7 +36,7 @@ export default function GamblingAppsSettingsScreen() {
   return (
     <SafeAreaView style={styles.root}>
       <BackHeader title="Apps You Use" />
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <Text style={styles.intro}>
           Pick the apps or sites you use. Your Learn feed focuses on these; pick "Others" only
           and it stays general. Changes save automatically.
@@ -51,6 +59,7 @@ export default function GamblingAppsSettingsScreen() {
               </TouchableOpacity>
             );
           })}
+          {selected.includes(OTHERS) && <OtherAppsInput value={others} onChange={changeOthers} />}
         </View>
 
         <Text style={styles.count}>

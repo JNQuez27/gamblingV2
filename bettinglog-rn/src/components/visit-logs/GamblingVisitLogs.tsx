@@ -1,9 +1,21 @@
 import React, { useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Image } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Colors } from '@/constants/colors';
 import { useAppContext } from '@/hooks/useAppContext';
 import { visitRiskLevel } from '@/utils/thresholdEngine';
+import { useGamblingLogos } from '@/hooks/useGamblingLogos';
+import { IconDice, IconGlobe, IconSearch } from '@/components/ui/icons';
+
+// The app's real launcher icon or the site's favicon (same as the Home bell);
+// an outline icon if there is none or it fails to load (e.g. offline).
+function VisitLogo({ uri, isSite }: { uri?: string; isSite: boolean }) {
+  const [failed, setFailed] = useState(false);
+  if (uri && !failed) {
+    return <Image source={{ uri }} style={styles.logo} onError={() => setFailed(true)} accessibilityIgnoresInvertColors />;
+  }
+  return isSite ? <IconGlobe size={20} color={Colors.textMuted} /> : <IconDice size={20} color={Colors.textMuted} />;
+}
 
 // Risk levels map to the existing palette (low = green, medium = gold, high = soft red).
 const RISK_COLORS = {
@@ -46,6 +58,7 @@ export default function GamblingVisitLogs() {
     sessionDuration: log.timeSpent > 0 ? log.timeSpent * 60 : undefined,
     riskLevel: visitRiskLevel(log.createdAt, log.timeSpent),
   }));
+  const logoFor = useGamblingLogos(visits.map((v) => v.name));
   const [filterBy, setFilterBy] = useState<FilterKey>('all');
   const [sortBy, setSortBy] = useState<'newest' | 'oldest'>('newest');
 
@@ -80,20 +93,6 @@ export default function GamblingVisitLogs() {
     if (seconds < 60) return `${Math.round(seconds)}s`;
     if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
     return `${Math.round(seconds / 3600)}h`;
-  };
-
-  const getCategoryIcon = (category: string) => {
-    const iconMap: Record<string, string> = {
-      'sports-betting': '🏈',
-      poker: '♠️',
-      casino: '🎰',
-      slots: '🎲',
-      lotteries: '🎫',
-      'esports-betting': '🎮',
-      'betting-exchange': '💱',
-      other: '🎯',
-    };
-    return iconMap[category] || '🎯';
   };
 
   return (
@@ -150,7 +149,9 @@ export default function GamblingVisitLogs() {
       {/* List */}
       {filteredVisits.length === 0 ? (
         <View style={styles.noResults}>
-          <Text style={styles.noResultsIcon}>🔍</Text>
+          <View style={styles.noResultsIcon}>
+            <IconSearch size={28} color={Colors.textLight} />
+          </View>
           <Text style={styles.noResultsTitle}>No visits found</Text>
           <Text style={styles.noResultsText}>
             {filterBy === 'today' ? 'Nothing recorded today.' : filterBy === 'high-risk' ? 'No high-risk visits - great.' : 'No visits recorded.'}
@@ -165,7 +166,7 @@ export default function GamblingVisitLogs() {
               <View style={styles.cardHeader}>
                 <View style={styles.siteInfo}>
                   <View style={styles.catIconWrap}>
-                    <Text style={styles.categoryIcon}>{getCategoryIcon(item.category)}</Text>
+                    <VisitLogo {...logoFor(item.name)} />
                   </View>
                   <View style={styles.siteDetails}>
                     <Text style={styles.siteName} numberOfLines={1}>{item.name}</Text>
@@ -227,7 +228,7 @@ const styles = StyleSheet.create({
   cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
   siteInfo: { flexDirection: 'row', alignItems: 'center', flex: 1, gap: 12 },
   catIconWrap: { width: 42, height: 42, borderRadius: 12, backgroundColor: Colors.bg, alignItems: 'center', justifyContent: 'center' },
-  categoryIcon: { fontSize: 22 },
+  logo: { width: 30, height: 30, borderRadius: 7 },
   siteDetails: { flex: 1 },
   siteName: { fontSize: 15, fontWeight: '700', color: Colors.text, marginBottom: 2 },
   category: { fontSize: 12, color: Colors.textMuted, fontWeight: '500', textTransform: 'capitalize' },
@@ -242,7 +243,7 @@ const styles = StyleSheet.create({
   divider: { width: 1, height: 22, backgroundColor: Colors.border },
 
   noResults: { alignItems: 'center', paddingVertical: 48 },
-  noResultsIcon: { fontSize: 40, marginBottom: 12 },
+  noResultsIcon: { marginBottom: 12 },
   noResultsTitle: { fontSize: 16, fontWeight: '700', color: Colors.text, marginBottom: 6 },
   noResultsText: { fontSize: 13, color: Colors.textMuted, textAlign: 'center' },
 

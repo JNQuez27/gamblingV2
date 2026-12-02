@@ -45,7 +45,7 @@ export const K10_MAX = 50;
 export type K10Band = 'well' | 'mild' | 'moderate' | 'severe';
 
 // Standard K10 severity bands over the 10-50 total (Andrews & Slade, 2001).
-// 'severe' triggers the alarm notification and a consultation prompt.
+// 'severe' triggers the alarm notification and the crisis-line button.
 export function k10Band(totalScore: number): K10Band {
   if (totalScore >= 30) return 'severe';
   if (totalScore >= 25) return 'moderate';
@@ -62,6 +62,6 @@ export function k10BandMessage(band: K10Band): string {
     case 'moderate':
       return 'Moderate distress. Be gentle with yourself - consider talking it through with someone you trust.';
     case 'severe':
-      return 'This points to severe distress. Please consider a consultation - talking it through helps.';
+      return 'This points to severe distress. Please talk to someone today - the NCMH crisis line is free and open 24/7.';
   }
 }

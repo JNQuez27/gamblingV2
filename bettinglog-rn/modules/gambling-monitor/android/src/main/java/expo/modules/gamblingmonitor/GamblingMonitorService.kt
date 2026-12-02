@@ -6,13 +6,16 @@ import android.app.PendingIntent
 import android.app.Service
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 
 // Foreground service that watches which app is in the foreground by polling
@@ -33,15 +36,14 @@ class GamblingMonitorService : Service() {
 
     private const val CHANNEL_ID = "gambling-monitor"
     private const val NOTIFICATION_ID = 0x6A6D // "gm"
-    // Fast poll so a gambling app is caught within ~half a second of opening.
-    // UsageStatsManager has no push/callback API, so the poll interval is the
-    // main source of detection latency — 400ms trades a little battery for a
-    // near-immediate nudge, which is the whole point of the feature.
-    // ponytail: fixed 400ms poll; only AccessibilityService gives true <100ms.
-    private const val POLL_INTERVAL_MS = 400L
+    // UsageStatsManager has no push/callback API, so we poll. 1 s catches a
+    // gambling app within about a second while keeping wake-ups low; polling
+    // stops entirely while the screen is off (no app can be opened then).
+    // ponytail: fixed 1 s poll; only AccessibilityService gives push events.
+    private const val POLL_INTERVAL_MS = 1000L
 
-    // Set by GamblingMonitorModule while JS is alive; null-safe on purpose —
-    // if the JS runtime is gone there is nobody to nudge, so we drop the event.
+    // Set by GamblingMonitorModule while JS is alive. When it's null (JS gone)
+    // the detection is parked in PendingDetections for JS to log later.
     @Volatile
     var onGamblingAppDetected: ((String) -> Unit)? = null
 
@@ -63,10 +65,36 @@ class GamblingMonitorService : Service() {
     }
   }
 
+  // Battery: no polling while the screen is off. On screen-on the cursor jumps
+  // to "now" (nothing was opened in the dark) and polling resumes.
+  private val screenReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+      when (intent.action) {
+        Intent.ACTION_SCREEN_OFF -> handler.removeCallbacks(tick)
+        Intent.ACTION_SCREEN_ON -> resumePolling()
+      }
+    }
+  }
+
+  private fun resumePolling() {
+    handler.removeCallbacks(tick)
+    lastQueryEnd = System.currentTimeMillis()
+    handler.post(tick)
+  }
+
   override fun onCreate() {
     super.onCreate()
     handlerThread = HandlerThread("GamblingMonitorPoll").also { it.start() }
     handler = Handler(handlerThread.looper)
+    registerReceiver(
+      screenReceiver,
+      IntentFilter().apply {
+        addAction(Intent.ACTION_SCREEN_OFF)
+        addAction(Intent.ACTION_SCREEN_ON)
+      },
+      null,
+      handler,
+    )
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -76,14 +104,15 @@ class GamblingMonitorService : Service() {
     startInForeground()
 
     handler.removeCallbacks(tick)
-    lastQueryEnd = System.currentTimeMillis()
-    handler.post(tick)
+    val screenOn = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+    if (screenOn) resumePolling()
     isRunning = true
     return START_STICKY
   }
 
   override fun onDestroy() {
     isRunning = false
+    try { unregisterReceiver(screenReceiver) } catch (e: Exception) {}
     handler.removeCallbacks(tick)
     handlerThread.quitSafely()
     super.onDestroy()
@@ -118,7 +147,7 @@ class GamblingMonitorService : Service() {
     if (newest != null && newest != lastForeground) {
       lastForeground = newest
       if (watchlist.contains(newest)) {
-        onGamblingAppDetected?.invoke(newest)
+        onGamblingAppDetected?.invoke(newest) ?: PendingDetections.add(this, "app", newest)
       }
     }
   }

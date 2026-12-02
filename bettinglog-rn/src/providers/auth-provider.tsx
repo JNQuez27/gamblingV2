@@ -42,9 +42,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(await getCurrentUser());
   };
 
+  // Local session is cleared even if the network revoke fails.
   const signOut = async () => {
-    await signOutService();
-    setUser(null);
+    try {
+      await signOutService();
+    } finally {
+      setUser(null);
+    }
   };
 
   const refresh = async () => {

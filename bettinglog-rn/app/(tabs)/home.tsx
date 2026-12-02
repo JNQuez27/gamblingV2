@@ -9,28 +9,36 @@ import {
   Image,
   Modal,
   Pressable,
+  Animated,
+  LayoutAnimation,
   useWindowDimensions,
   type NativeSyntheticEvent,
   type NativeScrollEvent,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect, type Href } from 'expo-router';
+import { useDialog } from '@/components/ui/DialogProvider';
+import { getMonitorPrefs, scanInstalledApps, confirmFlaggedApp } from '@/services/gamblingDetection.service';
 import { LinearGradient } from 'expo-linear-gradient';
-import Svg, { Path, Polyline } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import { Colors } from '@/constants/colors';
 import { peso, limitProximity } from '@/utils/mathEngine';
-import { explainBand } from '@/utils/thresholdEngine';
-import { PH_ALTERNATIVES } from '@/constants/phPrices';
+import { PAGCOR_REFERENCE_BETS } from '@/constants/phPrices';
+import { priceItemIcon, describeSources } from '@/constants/priceItems';
+import { usePrices, type LocalPrice } from '@/hooks/usePrices';
+import PlacePicker from '@/components/ui/PlacePicker';
 import { useAppContext } from '@/hooks/useAppContext';
 import { useAuth } from '@/hooks/useAuth';
 import { todayKey, daysBetween } from '@/utils/date';
 import type { GamblingUsageLog } from '@/types/usage';
 import { isSlipNote } from '@/utils/diary';
-import { GAMBLING_APP_PRESETS } from '@/constants/gamblingApps';
-import { getGamblingAppIcon } from '@/services/gamblingDetection.service';
+import MoodPicker, { MOODS } from '@/components/ui/MoodPicker';
+import GooeyDots from '@/components/ui/GooeyDots';
+import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { MOOD_COLOR } from '@/constants/moods';
+import { useGamblingLogos } from '@/hooks/useGamblingLogos';
 import {
   IconFlame,
-  IconWallet,
   IconBookOpen,
   IconTarget,
   IconActivity,
@@ -39,60 +47,16 @@ import {
   IconBulb,
   IconMoon,
   IconLeaf,
-  IconBarChart,
+  IconHelpCircle,
+  IconHeart,
   IconClock,
   IconBell,
   IconPencil,
-  IconMessage,
-  IconSunrise,
-  IconFaceGreat,
-  IconFaceGood,
-  IconFaceOkay,
-  IconFaceStruggling,
-  IconFaceTempted,
-  IconBus,
-  IconBowl,
-  IconUtensils,
-  IconCoffee,
-  IconSmartphone,
-  IconFilm,
   IconCart,
-  IconZap,
-  IconHome,
-  IconCircle,
-  IconWaves,
-  IconDice,
+  IconSunrise,
+  IconMapPin,
+  IconChevronRight,
 } from '@/components/ui/icons';
-
-// PH_ALTERNATIVES (constants/phPrices.ts) keys each alternative by an emoji
-// string that other engines quote in sentences; on screen we swap it for the
-// matching outline icon.
-const ALT_ICONS: Record<string, React.ComponentType<{ size?: number; color?: string }>> = {
-  '🚌': IconBus,
-  '🍚': IconBowl,
-  '🍔': IconUtensils,
-  '☕': IconCoffee,
-  '📱': IconSmartphone,
-  '🎬': IconFilm,
-  '📚': IconBookOpen,
-  '🛒': IconCart,
-  '⚡': IconZap,
-  '🏠': IconHome,
-  '⛽': IconFlame,
-  '🐟': IconWaves,
-  '🥚': IconCircle,
-  '🐖': IconUtensils,
-};
-
-// Mood options tuned for gambling recovery - "Tempted" matters here.
-// Each mood lights up its icon in a distinct, theme-fitting colour when picked.
-const MOODS = [
-  { Icon: IconFaceGreat, label: 'Great', color: '#e0913a' },
-  { Icon: IconFaceGood, label: 'Good', color: Colors.secondaryDark },
-  { Icon: IconFaceOkay, label: 'Okay', color: Colors.primaryDark },
-  { Icon: IconFaceStruggling, label: 'Struggling', color: '#cf5b57' },
-  { Icon: IconFaceTempted, label: 'Tempted', color: '#9b6bd1' },
-];
 
 // Soft coloured backgrounds for the swipeable Reality Check slide cards,
 // cycled by index. Each pairs a tint with a matching icon/label accent.
@@ -101,19 +65,84 @@ const REALITY_TINTS = [
   { bg: '#eaf5ef', accent: Colors.secondaryDark },
   { bg: '#eef4fb', accent: Colors.primaryDark },
   { bg: '#f3eefb', accent: '#8b63c9' },
-  { bg: '#fdecec', accent: '#cf5b57' },
+  { bg: '#e6f5f3', accent: '#2f8f84' },
 ];
 
+// Reality Check carousel. Two research-backed card types, alternating:
+// - ASK YOURSELF: self-appraisal questions, which gamblers remember and act on
+//   more than plain information (Monaghan & Blaszczynski).
+// - MYTH vs FACT: corrects common gambling distortions (gambler's fallacy,
+//   illusion of control, near-misses, chasing).
+// Firm but never blaming - shame-based messaging deters help-seeking.
+// Content is money-first and in plain words: what a bet costs in everyday
+// things, and that lost money has no guarantee of coming back. Cards that
+// quote a price take it from the user's local prices (usePrices) at render.
+const ASK = { label: 'ASK YOURSELF', Icon: IconHelpCircle };
+const MYTH = { label: 'MYTH vs FACT', Icon: IconBulb };
+const LOVE = { label: 'LOVE NOTE', Icon: IconHeart };
+const SMALL_BET = PAGCOR_REFERENCE_BETS.lottoTicket;
+type PriceLookup = (key: string) => LocalPrice | undefined;
+const peso0 = (n?: number) => `₱${Math.round(n ?? 0)}`;
+const inPlace = (p?: LocalPrice) => (p && p.areaName !== 'Philippines' ? ` in ${p.areaName}` : '');
+const REALITY_CHECKS: { label: string; Icon: typeof IconHeart; text: string | ((price: PriceLookup) => string) }[] = [
+  { ...ASK, text: 'Your bet today could be your meal tonight. Which one do you really need more?' },
+  { ...MYTH, text: 'Myth: "I\'ll win back what I lost." Fact: there is no guarantee. Chasing losses usually means losing even more.' },
+  {
+    ...ASK,
+    text: (price) => {
+      const rice = price('rice_kg');
+      return `A kilo of rice${inPlace(rice)} is about ${peso0(rice?.price)}. How many kilos did your last bet cost you?`;
+    },
+  },
+  { ...MYTH, text: 'Myth: "One big win will fix my money problems." Fact: gambling rarely fixes debt. More often, it makes it bigger.' },
+  { ...ASK, text: 'If you lose this money, what will you go without this week: food, fare, or a bill?' },
+  { ...MYTH, text: `Myth: "It's only ₱${SMALL_BET}." Fact: ₱${SMALL_BET} a day is ₱${SMALL_BET * 30} a month. Small bets are still real money.` },
+  {
+    ...ASK,
+    text: (price) =>
+      `Even ${peso0(price('jeepney_ride')?.price)} is a ride home. Is a bet you will most likely lose worth more than that?`,
+  },
+  { ...MYTH, text: 'Myth: "If I keep playing, I\'ll win." Fact: the house earns from every bet. The longer you play, the more you lose.' },
+  { ...ASK, text: 'Who at home is counting on the money in your pocket right now?' },
+  { ...MYTH, text: 'Myth: "Winnings are free money." Fact: wins rarely stay. Most of it goes right back into the next bet.' },
+  // LOVE NOTE: witty, love-quote style lines - gambling as a bad relationship.
+  // Humor makes the message stick; the joke is on the house, never the user.
+  { ...LOVE, text: 'Gambling apps are like that ex who says "this time will be different." It never is.' },
+  { ...LOVE, text: 'A betting app is the perfect situationship: takes your money, never commits, and texts you at 2 AM.' },
+  { ...LOVE, text: "The house doesn't love you back. It just loves your deposits." },
+  { ...LOVE, text: '"One last bet" is the "I\'ll text you back" of gambling. We all know how that ends.' },
+  { ...LOVE, text: "If gambling were a love story, you'd be the one paying for every date. Every single time." },
+  { ...LOVE, text: 'A near-miss is the app saying "almost" so you\'ll stay. Classic mixed signals.' },
+  { ...LOVE, text: "Roses are red, the odds aren't on your side. Your money left with the house and didn't even say goodbye." },
+  { ...LOVE, text: 'Your bet-free streak is the only relationship that grows just by showing up. Check in today.' },
+  { ...LOVE, text: 'Your Journey Map looks better in green. Betting apps only look good in their ads.' },
+  { ...LOVE, text: 'Breaking up with gambling is hard. Your wallet is already writing you a thank-you note.' },
+];
+
+// Each app launch shows a fresh random 7 (Fisher-Yates shuffle, then take 7).
+// Module scope = picked once per launch, stable while the app stays open.
+const REALITY_CHECK_COUNT = 7;
+function pickRealityChecks() {
+  const deck = [...REALITY_CHECKS];
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  return deck.slice(0, REALITY_CHECK_COUNT);
+}
+const SESSION_REALITY_CHECKS = pickRealityChecks();
 // Bet-free streak: the 7-day strip (Monday-based; "today" comes from the clock).
 const WEEK_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-// "See in real things" - concrete alternatives to a bet amount (opportunity
-// cost, priced in constants/phPrices.ts).
-const ALTERNATIVES = PH_ALTERNATIVES;
+// Line-art dice faces for a day's outcome - week strip and the bet buttons.
+const DAY_FACE = {
+  clean: require('../../assets/icons/line-smiling-master.png'),
+  slip: require('../../assets/icons/line-sad-master.png'),
+};
 
 const QUICK_ACTIONS = [
   { Icon: IconPencil, accent: Colors.primaryDark, label: 'Write in diary', route: '/(tabs)/diary' as const },
-  { Icon: IconMessage, accent: Colors.secondaryDark, label: 'Talk it out', route: '/consultation' as const },
+  { Icon: IconCart, accent: Colors.secondaryDark, label: 'Price list', route: '/prices' as const },
   { Icon: IconBookOpen, accent: '#9b6bd1', label: 'Learn something', route: '/(tabs)/learn' as const },
   { Icon: IconBell, accent: '#d99a3a', label: 'Set reminder', route: '/settings' as const },
 ];
@@ -137,36 +166,74 @@ export default function HomeScreen() {
     diaryEntries,
     spendingSummary,
     topGamblingApps,
-    usageBand,
     usageLogs,
     weeklyCheckinDue,
+    latestK10,
     logSpend,
+    logVisualizedWager,
   } = useAppContext();
+
+  // Apps on this phone whose name looks like gambling (keyword scan) and that
+  // the user hasn't answered about yet: ask one at a time. Only while app
+  // monitoring is switched on - the scan needs that consent.
+  const dialog = useDialog();
+  useFocusEffect(
+    React.useCallback(() => {
+      let alive = true;
+      (async () => {
+        const prefs = await getMonitorPrefs();
+        if (!prefs.consentGranted || !prefs.enabled) return;
+        const pending = await scanInstalledApps();
+        const ask = (i: number) => {
+          if (!alive || i >= pending.length) return;
+          const app = pending[i];
+          dialog(
+            `Is "${app.label}" a gambling app?`,
+            'BettingLog found it on your phone. If it is, we will remind you when you open it.',
+            [
+              { text: 'Not gambling', style: 'cancel', onPress: () => confirmFlaggedApp(app.package, false).then(() => ask(i + 1)) },
+              { text: 'Yes, watch it', onPress: () => confirmFlaggedApp(app.package, true).then(() => ask(i + 1)) },
+            ],
+          );
+        };
+        ask(0);
+      })();
+      return () => {
+        alive = false;
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []),
+  );
 
   const [selectedMood, setSelectedMood] = useState<number | null>(null);
   const [note, setNote] = useState('');
   const [dayStatus, setDayStatus] = useState<'clean' | 'slip' | null>(null);
   const [betAmount, setBetAmount] = useState('');
   const [betLogState, setBetLogState] = useState<'idle' | 'saving' | 'done'>('idle');
+  const prices = usePrices();
+  const [pickingPlace, setPickingPlace] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [readNotifs, setReadNotifs] = useState<string[]>([]);
-  // Real launcher icons for gambling apps opened today (resolved on-device).
-  const [appIcons, setAppIcons] = useState<Record<string, string>>({});
-
-  // Site logos aren't on the device, so use a favicon service for websites.
-  const faviconUrl = (domain: string) => `https://www.google.com/s2/favicons?domain=${domain}&sz=64`;
+  const [checkinOpen, setCheckinOpen] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
+  // Card's offset in the scroll content: body's y + the card's y within body.
+  const bodyY = useRef(0);
+  const checkinY = useRef(0);
   const [rcIndex, setRcIndex] = useState(0);
 
   const { width: winW } = useWindowDimensions();
   const rcCardW = winW - 48; // header horizontal padding is 24 each side
   const rcRef = useRef<ScrollView>(null);
+  const rcScrollX = useRef(new Animated.Value(0)).current;
+  const reduced = useReducedMotion();
 
   // Everything below keys off the real clock.
   const now = new Date();
   const todayIndex = (now.getDay() + 6) % 7; // 0 = Monday
-  // Greeting shows first name only. Fall back to the first word of any full
-  // name, then the email handle.
+  // Greeting: username, else first name (Google sign-ins have no username),
+  // then the first word of any full name, then the email handle.
   const displayName =
+    user?.username ||
     user?.firstName ||
     user?.displayName?.split(' ')[0] ||
     (user?.email ? user.email.split('@')[0] : 'friend');
@@ -192,47 +259,11 @@ export default function HomeScreen() {
       : []),
   ];
 
-  // Reality Check carousel - built from the user's own live data, with
-  // evergreen awareness cards as filler.
-  const realityChecks = useMemo(() => {
-    const cards: { Icon: React.ComponentType<{ size?: number; color?: string }>; text: string }[] = [
-      { Icon: IconBulb, text: 'Urges usually peak for about 10 minutes. Pause and ride the wave - it passes.' },
-    ];
-    if (spendingSummary && spendingSummary.limit > 0) {
-      cards.push({ Icon: IconTarget, text: limitProximity(spendingSummary) });
-    }
-    if (topGamblingApps.length > 0) {
-      const top = topGamblingApps[0];
-      cards.push({ Icon: IconBarChart, text: `${top.appName} is your most-opened gambling app - ${top.totalOpens}× logged. That's where the habit lives.` });
-    }
-    cards.push({ Icon: IconActivity, text: explainBand(usageBand) });
-    cards.push(
-      { Icon: IconMoon, text: 'Most slips happen late at night. A wind-down routine can protect you.' },
-      { Icon: IconLeaf, text: 'Every bet-free day rewires the habit loop a little more.' },
-    );
-    return cards;
-  }, [streak, spendingSummary, topGamblingApps, usageBand]);
+  const realityChecks = SESSION_REALITY_CHECKS;
 
-  // Resolve real launcher icons for any gambling APPS opened today (on-device,
-  // no network). Sites use a favicon URL instead (handled in the memo below).
-  useEffect(() => {
-    const today = todayKey();
-    const pkgs = new Set<string>();
-    usageLogs
-      .filter((l) => l.loggedDate === today)
-      .forEach((l) => {
-        const preset = GAMBLING_APP_PRESETS.find((p) => p.name === l.appName);
-        if (preset?.androidPackage) pkgs.add(preset.androidPackage);
-      });
-    const missing = [...pkgs].filter((p) => !(p in appIcons));
-    if (missing.length === 0) return;
-    const next: Record<string, string> = {};
-    for (const p of missing) {
-      const uri = getGamblingAppIcon(p);
-      if (uri) next[p] = uri;
-    }
-    if (Object.keys(next).length) setAppIcons((prev) => ({ ...prev, ...next }));
-  }, [usageLogs, appIcons]);
+  // App icon / site favicon for today's logged gambling opens (shared logic
+  // with Visit Logs).
+  const logoFor = useGamblingLogos(usageLogs.filter((l) => l.loggedDate === todayKey()).map((l) => l.appName));
 
   // In-app notifications shown by the bell - generated from live state.
   const notifs = useMemo(() => {
@@ -244,6 +275,8 @@ export default function HomeScreen() {
       title: string;
       body: string;
       time: string;
+      // Where tapping it goes; omitted = the Daily Check-in card on this screen.
+      route?: Href;
     }[] = [];
 
     // Gambling app/site detections (from the background monitor - each open is
@@ -261,13 +294,8 @@ export default function HomeScreen() {
       .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
       .slice(0, 3)
       .forEach((l) => {
-        const preset = GAMBLING_APP_PRESETS.find((p) => p.name === l.appName);
-        const pkg = preset?.androidPackage ?? null;
-        const domain = l.appName.includes('.') ? l.appName : preset?.domains?.[0] ?? null;
-        const appLogo = pkg ? appIcons[pkg] : undefined;
         // Real app icon if we have it, else the site's favicon.
-        const logo = appLogo ?? (domain ? faviconUrl(domain) : undefined);
-        const isSite = !appLogo && !!domain;
+        const { uri: logo, isSite } = logoFor(l.appName);
         const mins = Math.max(0, Math.floor((Date.now() - +new Date(l.createdAt)) / 60000));
         const time = mins < 1 ? 'just now' : mins < 60 ? `${mins}m ago` : 'today';
         list.push({
@@ -278,23 +306,24 @@ export default function HomeScreen() {
           title: isSite ? 'Gambling site visited' : 'Gambling app opened',
           body: `You opened ${l.appName}. Take a breath before you continue - the urge fades in ~10 minutes.`,
           time,
+          route: '/visit-logs',
         });
       });
 
     if (weeklyCheckinDue) {
-      list.push({ id: 'weekly-checkin', Icon: IconClipboard, color: Colors.primaryDark, title: 'Weekly check-in due', body: 'Five quick questions about your week. One minute, tops.', time: 'now' });
+      list.push({ id: 'weekly-checkin', Icon: IconClipboard, color: Colors.primaryDark, title: 'Distress check-in due', body: 'Ten quick questions about how you have been feeling.', time: 'now', route: '/weekly-checkin' });
     }
     if (streak > 0) {
-      list.push({ id: 'streak', Icon: IconFlame, color: '#d99a3a', title: 'Streak milestone', body: `${streak} bet-free day${streak === 1 ? '' : 's'} in a row - keep it going!`, time: 'today' });
+      list.push({ id: 'streak', Icon: IconFlame, color: '#d99a3a', title: 'Streak milestone', body: `${streak} bet-free day${streak === 1 ? '' : 's'} in a row - keep it going!`, time: 'today', route: '/(tabs)/diary' });
     }
     if (spendingSummary && spendingSummary.limit > 0 && spendingSummary.isCritical) {
-      list.push({ id: 'limit', Icon: IconTarget, color: '#c9433f', title: 'Limit reminder', body: limitProximity(spendingSummary), time: 'today' });
+      list.push({ id: 'limit', Icon: IconTarget, color: '#c9433f', title: 'Limit reminder', body: limitProximity(spendingSummary), time: 'today', route: '/settings/spending-limit' });
     }
     if (!streakMarked) {
       list.push({ id: 'daily', Icon: IconClock, color: Colors.textMuted, title: 'Daily check-in', body: 'How are you feeling today? Take a moment.', time: 'today' });
     }
     return list;
-  }, [usageLogs, appIcons, weeklyCheckinDue, streak, streakMarked, spendingSummary]);
+  }, [usageLogs, logoFor, weeklyCheckinDue, streak, streakMarked, spendingSummary]);
 
   // Reality Check: gentle auto-advance that slides to the next card. Manual
   // swipes update the index via onMomentumScrollEnd below.
@@ -314,6 +343,23 @@ export default function HomeScreen() {
     if (i !== rcIndex) setRcIndex(i);
   };
 
+  // Card i's neighbourhood in scroll offset: previous page, its page, next page.
+  const near = (i: number) => [(i - 1) * rcCardW, i * rcCardW, (i + 1) * rcCardW];
+  // Bubble motion tied to the swipe: the centred card/dot is full size and
+  // opaque, its neighbours shrink and fade, so slides "inflate" into place.
+  const bubble = (i: number, minScale: number, minOpacity: number) => ({
+    opacity: rcScrollX.interpolate({ inputRange: near(i), outputRange: [minOpacity, 1, minOpacity], extrapolate: 'clamp' }),
+    transform: [
+      {
+        scale: rcScrollX.interpolate({
+          inputRange: near(i),
+          outputRange: reduced ? [1, 1, 1] : [minScale, 1, minScale],
+          extrapolate: 'clamp',
+        }),
+      },
+    ],
+  });
+
   const goToCard = (i: number) => {
     setRcIndex(i);
     rcRef.current?.scrollTo({ x: i * rcCardW, animated: true });
@@ -324,6 +370,7 @@ export default function HomeScreen() {
   // diary, so every check-in leaves a durable trace.
   const logDay = async (clean: boolean) => {
     setDayStatus(clean ? 'clean' : 'slip');
+    toggleCheckin(false); // fold back to just the week strip
     try {
       await markStreak(clean);
       const mood = selectedMood !== null ? MOODS[selectedMood].label : 'Okay';
@@ -335,7 +382,7 @@ export default function HomeScreen() {
     }
   };
 
-  const alreadyLogged = streakMarked && dayStatus === null;
+  const logged = streakMarked || dayStatus !== null;
 
   // A day's notes mark a slip when they carry the honest-slip wording the
   // check-in writes (same heuristic the journey map uses).
@@ -361,6 +408,19 @@ export default function HomeScreen() {
 
   const amount = parseInt(betAmount.replace(/[^0-9]/g, ''), 10) || 0;
 
+  // Save each amount the user checks here (Profile's "Visualized bets" card).
+  // Waits 2 s after the last keystroke so "1", "15", "150" count once as 150.
+  const lastVisualized = useRef(0);
+  useEffect(() => {
+    if (amount <= 0 || amount === lastVisualized.current) return;
+    const t = setTimeout(() => {
+      lastVisualized.current = amount;
+      logVisualizedWager(amount).catch(() => {});
+    }, 2000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [amount]);
+
   // Pipe the typed amount into spending_logs so the monthly limit tracks it.
   const logBetAsSpend = async () => {
     if (amount <= 0 || betLogState === 'saving') return;
@@ -373,20 +433,40 @@ export default function HomeScreen() {
       setBetLogState('idle');
     }
   };
-  const alternatives = ALTERNATIVES
-    .map((a) => {
-      const count = Math.floor(amount / a.cost);
-      return { ...a, count, unit: count === 1 ? a.one : a.many };
-    })
-    .filter((a) => a.count >= 1)
-    .slice(0, 5);
+  // "See it in real things": the first few price items the amount can buy,
+  // at the user's local prices.
+  // Up to 9 things; 3 show until "Show more". Collapses again for a new amount.
+  const alternatives = prices.realThings(amount, 9);
+  const [showAllAlts, setShowAllAlts] = useState(false);
+  useEffect(() => setShowAllAlts(false), [amount]);
+  const shownAlts = showAllAlts ? alternatives : alternatives.slice(0, 3);
+  const priceSources = describeSources(alternatives.map((a) => a.p));
 
   const unread = notifs.filter((n) => !readNotifs.includes(n.id)).length;
   const markAllRead = () => setReadNotifs(notifs.map((n) => n.id));
 
+  // Daily Check-in drops down (mood, note, buttons) on tap of a day / header.
+  const toggleCheckin = (open = !checkinOpen) => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setCheckinOpen(open);
+  };
+
+  // Tapping a notification marks it read and goes where it points; the daily
+  // check-in reminder scrolls to the card on this screen and opens it.
+  const openNotif = (id: string, route?: Href) => {
+    setReadNotifs((r) => (r.includes(id) ? r : [...r, id]));
+    setNotifOpen(false);
+    if (route) {
+      router.push(route);
+      return;
+    }
+    scrollRef.current?.scrollTo({ y: Math.max(0, checkinY.current - 16), animated: true });
+    toggleCheckin(true);
+  };
+
   return (
     <SafeAreaView style={styles.root}>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView ref={scrollRef} contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         {/* Header */}
         <LinearGradient colors={Colors.headerGradient} style={styles.header} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
           <View style={styles.headerRow}>
@@ -416,11 +496,12 @@ export default function HomeScreen() {
 
           {/* Reality Check - swipeable colour slide cards */}
           <View style={styles.realityWrap}>
-            <ScrollView
+            <Animated.ScrollView
               ref={rcRef}
               horizontal
               pagingEnabled
               showsHorizontalScrollIndicator={false}
+              onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: rcScrollX } } }], { useNativeDriver: false })}
               onMomentumScrollEnd={onRcScroll}
               scrollEventThrottle={16}
               decelerationRate="fast"
@@ -429,35 +510,33 @@ export default function HomeScreen() {
                 const t = REALITY_TINTS[i % REALITY_TINTS.length];
                 const CardIcon = c.Icon;
                 return (
-                  <View key={i} style={[styles.realityCard, { width: rcCardW, backgroundColor: t.bg }]}>
+                  <Animated.View key={i} style={[styles.realityCard, { width: rcCardW, backgroundColor: t.bg }, bubble(i, 0.9, 0.55)]}>
                     <View style={styles.realityIcon}>
                       <CardIcon size={18} color={t.accent} />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={[styles.realityLabel, { color: t.accent }]}>REALITY CHECK</Text>
-                      <Text numberOfLines={2} style={styles.realityText}>{c.text}</Text>
+                      <Text style={[styles.realityLabel, { color: t.accent }]}>{c.label}</Text>
+                      <Text numberOfLines={3} style={styles.realityText}>
+                        {typeof c.text === 'function' ? c.text(prices.priceOf) : c.text}
+                      </Text>
                     </View>
-                  </View>
+                  </Animated.View>
                 );
               })}
-            </ScrollView>
+            </Animated.ScrollView>
             <View style={styles.dotsRow}>
-              {realityChecks.map((_, i) => (
-                <TouchableOpacity
-                  key={i}
-                  onPress={() => goToCard(i)}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Reality check ${i + 1} of ${realityChecks.length}`}
-                >
-                  <View style={[styles.dot, i === rcIndex && styles.dotActive]} />
-                </TouchableOpacity>
-              ))}
+              <GooeyDots
+                scrollX={rcScrollX}
+                pageWidth={rcCardW}
+                colors={realityChecks.map((_, i) => REALITY_TINTS[i % REALITY_TINTS.length].accent)}
+                onPressDot={goToCard}
+                labelFor={(i) => `Reality check ${i + 1} of ${realityChecks.length}`}
+              />
             </View>
           </View>
         </LinearGradient>
 
-        <View style={styles.body}>
+        <View style={styles.body} onLayout={(e) => (bodyY.current = e.nativeEvent.layout.y)}>
           {/* Weekly questionnaire banner - shows while this week's check-in is unanswered */}
           {weeklyCheckinDue && (
             <TouchableOpacity
@@ -470,10 +549,24 @@ export default function HomeScreen() {
               <IconClipboard size={20} color={Colors.primaryDark} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.checkinBannerTitle}>Distress check-in due</Text>
-                <Text style={styles.checkinBannerSub}>Ten quick questions about how you've been feeling.</Text>
+                <Text style={styles.checkinBannerSub}>
+                  {latestK10
+                    ? `Last taken ${new Date(latestK10.date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })} · ten quick questions.`
+                    : "Ten quick questions about how you've been feeling."}
+                </Text>
               </View>
               <Text style={styles.checkinBannerGo}>Answer →</Text>
             </TouchableOpacity>
+          )}
+          {/* Done this week: just the date it was last taken */}
+          {!weeklyCheckinDue && latestK10 && (
+            <View style={styles.k10Done}>
+              <IconClipboard size={16} color={Colors.textMuted} />
+              <Text style={styles.k10DoneText}>
+                Distress check-in (K10) last taken{' '}
+                {new Date(latestK10.date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })}
+              </Text>
+            </View>
           )}
 
           {/* Daily Check-in (streak + mood + note + bet-or-not) */}
@@ -482,7 +575,15 @@ export default function HomeScreen() {
             style={styles.card}
             start={{ x: 0, y: 0 }}
             end={{ x: 0, y: 1 }}
+            onLayout={(e) => (checkinY.current = bodyY.current + e.nativeEvent.layout.y)}
           >
+            {/* Header + week strip: tap to drop the check-in down / fold it up */}
+            <Pressable
+              onPress={() => toggleCheckin()}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: checkinOpen }}
+              accessibilityLabel={logged ? 'Daily check-in, today logged' : 'Daily check-in, tap to check in'}
+            >
             <View style={styles.checkinHeader}>
               <View>
                 <Text style={styles.cardTitle}>Daily Check-in</Text>
@@ -502,16 +603,12 @@ export default function HomeScreen() {
                   <View key={i} style={styles.dayCol}>
                     {status === 'clean' && (
                       <LinearGradient colors={[Colors.secondaryDark, Colors.secondary]} style={styles.dayCircle}>
-                        <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                          <Polyline points="20 6 9 17 4 12" />
-                        </Svg>
+                        <Image source={DAY_FACE.clean} style={styles.dayFace} />
                       </LinearGradient>
                     )}
                     {status === 'slip' && (
                       <View style={[styles.dayCircle, styles.dayCircleSlip]}>
-                        <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round">
-                          <Path d="M18 6 6 18M6 6l12 12" />
-                        </Svg>
+                        <Image source={DAY_FACE.slip} style={styles.dayFace} />
                       </View>
                     )}
                     {status === 'today' && (
@@ -529,50 +626,28 @@ export default function HomeScreen() {
                 );
               })}
             </View>
+            </Pressable>
 
+            {/* Dropped down: mood, note and bet-or-not (persists to the streaks
+                table) - or, once today is logged, just the outcome. */}
+            {checkinOpen && (
+            <>
             <View style={styles.divider} />
-
-            {/* Mood */}
-            <Text style={styles.blockLabel}>What's keeping you strong today?</Text>
-            <View style={styles.moodRow}>
-              {MOODS.map((m, i) => (
-                <TouchableOpacity
-                  key={i}
-                  onPress={() => setSelectedMood(i)}
-                  style={[styles.moodBtn, selectedMood === i && styles.moodBtnActive]}
-                  activeOpacity={0.7}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected: selectedMood === i }}
-                  accessibilityLabel={`Mood: ${m.label}`}
-                >
-                  <m.Icon size={22} color={selectedMood === i ? m.color : Colors.textLight} />
-                  <Text style={styles.moodLabel}>{m.label}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            {/* Note */}
-            <TextInput
-              style={styles.noteInput}
-              value={note}
-              onChangeText={setNote}
-              placeholder="Add a note (optional)…"
-              placeholderTextColor={Colors.textLight}
-              multiline
-            />
-
-            {/* Bet-or-not - persists to the streaks table */}
-            {alreadyLogged ? (
-              <View style={styles.resultClean}>
-                <View style={styles.resultCheck}>
-                  <IconCheck size={13} color={Colors.white} strokeWidth={3} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.resultCleanTitle}>Today is already logged.</Text>
-                  <Text style={styles.resultCleanSub}>Current streak: {streak} bet-free day{streak === 1 ? '' : 's'}.</Text>
-                </View>
-              </View>
-            ) : dayStatus === null ? (
+            {!logged && (
+              <>
+                <Text style={styles.blockLabel}>What's keeping you strong today?</Text>
+                <MoodPicker value={selectedMood} onChange={setSelectedMood} style={{ marginBottom: 14 }} />
+                <TextInput
+                  style={styles.noteInput}
+                  value={note}
+                  onChangeText={setNote}
+                  placeholder="Add a note (optional)…"
+                  placeholderTextColor={Colors.textLight}
+                  multiline
+                />
+              </>
+            )}
+            {!logged ? (
               <View style={styles.betRow}>
                 <TouchableOpacity
                   onPress={() => logDay(true)}
@@ -583,7 +658,7 @@ export default function HomeScreen() {
                 >
                   <LinearGradient colors={[Colors.secondaryDark, Colors.secondary]} style={styles.betBtn} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
                     <View style={styles.betBtnIcon}>
-                      <IconLeaf size={52} color="rgba(255,255,255,0.28)" />
+                      <Image source={DAY_FACE.clean} style={styles.betFace} />
                     </View>
                     <Text style={styles.betBtnText}>Bet-free</Text>
                   </LinearGradient>
@@ -595,15 +670,15 @@ export default function HomeScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="I gambled today"
                 >
-                  <LinearGradient colors={['#e08f8f', '#d07676']} style={styles.betBtn} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
+                  <LinearGradient colors={['#ddb03a', MOOD_COLOR.Struggling]} style={styles.betBtn} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
                     <View style={styles.betBtnIcon}>
-                      <IconDice size={52} color="rgba(255,255,255,0.28)" />
+                      <Image source={DAY_FACE.slip} style={styles.betFace} />
                     </View>
                     <Text style={styles.betBtnText}>I gambled</Text>
                   </LinearGradient>
                 </TouchableOpacity>
               </View>
-            ) : dayStatus === 'clean' ? (
+            ) : weekStatus[todayIndex] === 'clean' ? (
               <View style={styles.resultClean}>
                 <View style={styles.resultCheck}>
                   <IconCheck size={13} color={Colors.white} strokeWidth={3} />
@@ -622,12 +697,41 @@ export default function HomeScreen() {
                 </View>
               </View>
             )}
+            </>
+            )}
           </LinearGradient>
 
           {/* Smart math - What's the bet really worth? */}
           <View style={styles.mathCard}>
             <Text style={styles.mathTitle}>What's the bet really worth?</Text>
             <Text style={styles.mathSub}>Type how much you were about to bet</Text>
+
+            {/* Whose prices: national until the user chooses their town. */}
+            <View style={styles.placeRow}>
+              <IconMapPin size={14} color={Colors.textMuted} />
+              <Text style={styles.placeText} numberOfLines={2}>
+                {prices.placeLabel}
+              </Text>
+              <TouchableOpacity
+                onPress={() => setPickingPlace(true)}
+                disabled={!prices.areas.length}
+                style={styles.placeBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Choose your town for local market prices"
+              >
+                <Text style={styles.placeBtnText}>{prices.isNational ? 'Choose my town' : 'Change'}</Text>
+              </TouchableOpacity>
+            </View>
+            <PlacePicker
+              visible={pickingPlace}
+              areas={prices.areas}
+              current={prices.area}
+              onPick={(a) => {
+                prices.chooseArea(a);
+                setPickingPlace(false);
+              }}
+              onClose={() => setPickingPlace(false)}
+            />
 
             <View style={styles.mathInputRow}>
               <View style={styles.pesoBox}>
@@ -651,10 +755,10 @@ export default function HomeScreen() {
               <View style={styles.altList}>
                 <Text style={styles.altHeader}>{peso(amount)} could be…</Text>
                 {alternatives.length > 0 ? (
-                  alternatives.map((a) => {
-                    const AltIcon = ALT_ICONS[a.icon] ?? IconWallet;
+                  shownAlts.map((a) => {
+                    const AltIcon = priceItemIcon(a.icon);
                     return (
-                      <View key={a.unit} style={styles.altRow}>
+                      <View key={a.key} style={styles.altRow}>
                         <AltIcon size={18} color={Colors.primaryDark} />
                         <Text style={styles.altText}>
                           <Text style={styles.altCount}>{a.count}</Text> {a.unit}
@@ -665,6 +769,23 @@ export default function HomeScreen() {
                 ) : (
                   <Text style={styles.altHint}>Even small amounts add up - every peso kept counts.</Text>
                 )}
+                {alternatives.length > 3 && (
+                  <Pressable
+                    onPress={() => {
+                      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                      setShowAllAlts((v) => !v);
+                    }}
+                    style={({ pressed }) => [styles.altMore, pressed && { opacity: 0.6 }]}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: showAllAlts }}
+                  >
+                    <Text style={styles.altMoreText}>{showAllAlts ? 'Show less' : `Show ${alternatives.length - 3} more`}</Text>
+                    <View style={{ transform: [{ rotate: showAllAlts ? '-90deg' : '90deg' }] }}>
+                      <IconChevronRight size={14} color={Colors.primaryDark} />
+                    </View>
+                  </Pressable>
+                )}
+                {alternatives.length > 0 && <Text style={styles.altSource}>Prices: {priceSources}</Text>}
                 <TouchableOpacity
                   style={styles.logBetBtn}
                   onPress={logBetAsSpend}
@@ -754,7 +875,14 @@ export default function HomeScreen() {
               {notifs.map((n) => {
                 const isUnread = !readNotifs.includes(n.id);
                 return (
-                  <View key={n.id} style={[styles.notifItem, isUnread && styles.notifItemUnread]}>
+                  <TouchableOpacity
+                    key={n.id}
+                    onPress={() => openNotif(n.id, n.route)}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${n.title}. ${n.body}`}
+                    style={[styles.notifItem, isUnread && styles.notifItemUnread]}
+                  >
                     <View style={styles.notifIcon}>
                       {n.logo ? (
                         <Image source={{ uri: n.logo }} style={styles.notifLogo} />
@@ -770,7 +898,7 @@ export default function HomeScreen() {
                       <Text style={styles.notifBody}>{n.body}</Text>
                     </View>
                     {isUnread && <View style={styles.unreadDot} />}
-                  </View>
+                  </TouchableOpacity>
                 );
               })}
             </ScrollView>
@@ -806,10 +934,9 @@ const styles = StyleSheet.create({
   },
   realityIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.7)', alignItems: 'center', justifyContent: 'center' },
   realityLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 1, marginBottom: 3 },
-  realityText: { fontSize: 14, color: Colors.text, lineHeight: 20, height: 40 },
-  dotsRow: { flexDirection: 'row', gap: 6, marginTop: 10, justifyContent: 'center' },
-  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#dbe4ee' },
-  dotActive: { width: 18, backgroundColor: '#d99a3a' },
+  realityText: { fontSize: 14, color: Colors.text, lineHeight: 20, height: 60 },
+  // Bottom-right, in the header's deep blue so they read on the blue-mint gradient.
+  dotsRow: { flexDirection: 'row', marginTop: 10, justifyContent: 'flex-end', paddingRight: 6 },
 
   body: { padding: 24, gap: 16 },
   card: { backgroundColor: Colors.bgCard, borderRadius: 22, padding: 20, shadowColor: '#22303e', shadowOpacity: 0.06, shadowRadius: 14, shadowOffset: { width: 0, height: 4 }, elevation: 2 },
@@ -820,10 +947,10 @@ const styles = StyleSheet.create({
   flameCount: { fontSize: 16, fontWeight: '700', color: '#92400e' },
   daysRow: { flexDirection: 'row', justifyContent: 'space-between' },
   dayCol: { alignItems: 'center', gap: 6 },
-  dayCircle: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+  dayCircle: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   dayCircleToday: { borderWidth: 2, borderColor: Colors.secondary, borderStyle: 'dashed', backgroundColor: 'transparent' },
   dayCircleEmpty: { backgroundColor: Colors.bg },
-  dayCircleSlip: { backgroundColor: '#e59a9a' },
+  dayCircleSlip: { backgroundColor: MOOD_COLOR.Struggling },
   dayNum: { fontSize: 11, color: Colors.textLight, fontWeight: '500' },
   dayLabel: { fontSize: 10, color: Colors.textLight },
   dayLabelToday: { color: Colors.secondaryDark, fontWeight: '700' },
@@ -831,11 +958,6 @@ const styles = StyleSheet.create({
   // the card's gradient background.
   divider: { height: 1, backgroundColor: 'transparent', marginVertical: 18 },
   blockLabel: { fontSize: 13, fontWeight: '600', color: Colors.textMuted, marginBottom: 12 },
-  moodRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
-  moodBtn: { flex: 1, paddingVertical: 10, borderRadius: 12, borderWidth: 2, borderColor: 'transparent', backgroundColor: Colors.bg, alignItems: 'center', gap: 4 },
-  // Neutral highlight on select - the colour cue lives on the icon itself.
-  moodBtnActive: { borderColor: '#d5dce3', backgroundColor: '#eceff3' },
-  moodLabel: { fontSize: 9, color: Colors.textMuted, fontWeight: '500' },
   noteInput: {
     padding: 14,
     borderRadius: 12,
@@ -856,7 +978,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  betBtnIcon: { position: 'absolute', right: -8, top: -4, bottom: -4, justifyContent: 'center' },
+  // Faded mascot peeking in from the bottom-right edge (cropped by the button).
+  betBtnIcon: { position: 'absolute', right: -4, bottom: -12, opacity: 0.4 },
+  betFace: { width: 72, height: 72 },
+  // Zoomed in on the face (it sits left of centre in the art); the circle clips the rest.
+  dayFace: { position: 'absolute', width: 58, height: 58, left: -4, top: -10 },
   betBtnText: { color: Colors.white, fontSize: 15, fontWeight: '800' },
   resultCheck: { width: 24, height: 24, borderRadius: 12, backgroundColor: Colors.secondary, alignItems: 'center', justifyContent: 'center' },
   resultClean: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#f0fdf4', borderWidth: 1.5, borderColor: '#86efac', borderRadius: 14, padding: 16 },
@@ -880,11 +1006,20 @@ const styles = StyleSheet.create({
   },
   checkinBannerTitle: { fontSize: 14, fontWeight: '700', color: Colors.primaryDark },
   checkinBannerSub: { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
+  k10Done: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 },
+  k10DoneText: { fontSize: 12.5, color: Colors.textMuted },
   checkinBannerGo: { fontSize: 13, fontWeight: '700', color: Colors.primary },
 
   mathCard: { backgroundColor: Colors.bgCard, borderRadius: 22, padding: 20, shadowColor: '#22303e', shadowOpacity: 0.06, shadowRadius: 14, shadowOffset: { width: 0, height: 4 }, elevation: 2 },
   mathTitle: { fontSize: 16, fontWeight: '700', color: Colors.text },
-  mathSub: { fontSize: 12, color: Colors.textMuted, marginTop: 3, marginBottom: 14 },
+  mathSub: { fontSize: 12, color: Colors.textMuted, marginTop: 3, marginBottom: 10 },
+  placeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 },
+  placeText: { flex: 1, fontSize: 12, color: Colors.textMuted },
+  placeBtn: { minHeight: 32, minWidth: 96, paddingHorizontal: 12, borderRadius: 16, backgroundColor: '#eef4fb', alignItems: 'center', justifyContent: 'center' },
+  placeBtnText: { fontSize: 12, fontWeight: '700', color: Colors.primaryDark },
+  altMore: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', gap: 4, minHeight: 40, paddingHorizontal: 12 },
+  altMoreText: { fontSize: 13, fontWeight: '700', color: Colors.primaryDark },
+  altSource: { fontSize: 11, color: Colors.textLight, marginTop: 6 },
   mathInputRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
   pesoBox: { width: 48, height: 52, borderRadius: 14, backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center' },
   pesoSign: { color: Colors.white, fontSize: 22, fontWeight: '800' },

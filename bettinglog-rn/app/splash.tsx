@@ -55,7 +55,7 @@ const SLIDES: Slide[] = [
     pre: 'Grow your ',
     accent: 'control',
     accentColor: '#3f9a6e',
-    subtitle: 'Step-by-step plans, guided consultation, and measurable influence, all theory-driven.',
+    subtitle: 'Step-by-step plans, local price reality checks, and measurable influence, all theory-driven.',
     gradient: ['#eaf6ef', '#dcefe2', '#e9f1f7'],
   },
 ];
@@ -170,6 +170,8 @@ export default function SplashScreen() {
   const scrollRef = useRef<any>(null);
   const scrollX = useRef(new Animated.Value(0)).current;
   const floatT = useRef(new Animated.Value(0)).current;
+  // JS-side copy of scrollX for the dots: the native driver can't animate `width`.
+  const dotX = useRef(new Animated.Value(0)).current;
   const [index, setIndex] = useState(0);
   const isLast = index === SLIDES.length - 1;
 
@@ -191,6 +193,7 @@ export default function SplashScreen() {
     {
       useNativeDriver: true,
       listener: (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+        dotX.setValue(e.nativeEvent.contentOffset.x);
         const i = Math.round(e.nativeEvent.contentOffset.x / W);
         if (i !== index) setIndex(i);
       },
@@ -263,8 +266,8 @@ export default function SplashScreen() {
           <View style={styles.dotsRow}>
             {SLIDES.map((s, i) => {
               const range = [(i - 1) * W, i * W, (i + 1) * W];
-              const dotW = scrollX.interpolate({ inputRange: range, outputRange: [8, 26, 8], extrapolate: 'clamp' });
-              const dotOpacity = scrollX.interpolate({ inputRange: range, outputRange: [0.3, 1, 0.3], extrapolate: 'clamp' });
+              const dotW = dotX.interpolate({ inputRange: range, outputRange: [8, 26, 8], extrapolate: 'clamp' });
+              const dotOpacity = dotX.interpolate({ inputRange: range, outputRange: [0.3, 1, 0.3], extrapolate: 'clamp' });
               return (
                 <TouchableOpacity key={s.key} onPress={() => scrollRef.current?.scrollTo({ x: i * W, animated: true })} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Go to slide ${i + 1}`}>
                   <Animated.View style={[styles.dot, { width: dotW, opacity: dotOpacity, backgroundColor: SLIDES[index].accentColor }]} />

@@ -13,5 +13,8 @@
     "**/*.tsx",
     ".expo/types/**/*.ts",
     "expo-env.d.ts"
-  ]
+  ],
+  // Edge Function entry points run on Deno (jsr: imports, Deno globals), not
+  // in the app. Their plain-TS helpers (e.g. lib.ts) are still checked.
+  "exclude": ["node_modules", "supabase/functions/**/index.ts"]
 }

@@ -20,6 +20,8 @@ declare class GamblingMonitorModule extends NativeModule<GamblingMonitorEvents> 
   // The installed app's launcher icon as a PNG data-URI (on-device, no network),
   // or null if the package isn't installed/visible.
   getAppIcon(pkg: string): string | null;
+  // Every app with a launcher icon on this phone (on-device only).
+  getLaunchableApps(): { package: string; label: string }[];
   // Opens Settings → Usage Access if needed; resolves to whether access is
   // granted once the user returns to the app.
   requestPermissions(): Promise<boolean>;
@@ -35,6 +37,9 @@ declare class GamblingMonitorModule extends NativeModule<GamblingMonitorEvents> 
   startWebsiteShield(block: boolean): boolean;
   // Stops the VPN and clears its persistent notification + the VPN key icon.
   stopWebsiteShield(): void;
+  // Detections made while the JS runtime was gone (app swiped away). Returns
+  // them oldest first and clears the queue. `at` is epoch ms.
+  takePendingDetections(): { kind: 'app' | 'site'; value: string; at: number }[];
 }
 
 // null when the native module isn't compiled in (web, or a JS-only run) —

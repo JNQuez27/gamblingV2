@@ -61,7 +61,9 @@ export default function BaselineScreen() {
 
   return (
     <OnboardingScaffold
-      step={5}
+      step={6}
+      // Title (0), subtitle (1), then this progress bar (2) - pinned while answering.
+      stickyHeaderIndices={[2]}
       title="A quick baseline"
       subtitle="Thinking about the past 12 months… honest answers become the starting line we measure progress from. A self-check, not a diagnosis."
       illustration={<GaugeIllustration />}
@@ -136,7 +138,7 @@ export default function BaselineScreen() {
 }
 
 const styles = StyleSheet.create({
-  progressWrap: { marginBottom: 16 },
+  progressWrap: { backgroundColor: Colors.bg, marginHorizontal: -24, paddingHorizontal: 24, paddingVertical: 10, marginBottom: 8, zIndex: 1 },
   progressLabel: { fontSize: 12, fontWeight: '700', color: Colors.primaryDark, marginBottom: 6 },
   progressLabelDone: { color: Colors.secondaryDark },
   progressTrack: {

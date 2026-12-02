@@ -9,7 +9,11 @@ import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
 import androidx.core.app.NotificationCompat
+import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.DatagramPacket
@@ -38,6 +42,10 @@ class GamblingVpnService : VpnService() {
     const val PREFS = "gambling_monitor"
     const val KEY_DOMAINS = "blocklist"
     const val KEY_BLOCK_MODE = "block_mode"
+    // Sent by the module to stop. A VpnService stays bound by the system while
+    // its tunnel is open, so stopService() alone never reaches onDestroy -
+    // the service has to close the tunnel itself.
+    const val ACTION_STOP = "expo.modules.gamblingmonitor.STOP_SHIELD"
 
     private const val CHANNEL_ID = "gambling-shield"
     private const val NOTIFICATION_ID = 0x7368 // "sh"
@@ -65,12 +73,23 @@ class GamblingVpnService : VpnService() {
   private var vpnInterface: ParcelFileDescriptor? = null
   private var worker: Thread? = null
   @Volatile private var running = false
+  // Write end of a pipe the packet loop also waits on: teardown() writes one
+  // byte to wake it, so the loop can sleep until a packet arrives instead of
+  // waking on a timer (battery).
+  @Volatile private var wakeFd: FileDescriptor? = null
 
   private var domains: List<String> = emptyList()
   private var blockMode = false
   private val lastEmit = HashMap<String, Long>()
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    if (intent?.action == ACTION_STOP) {
+      teardown()
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE)
+      else @Suppress("DEPRECATION") stopForeground(true)
+      stopSelf()
+      return START_NOT_STICKY
+    }
     val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     domains = (prefs.getStringSet(KEY_DOMAINS, emptySet()) ?: emptySet())
       .map { it.lowercase() }
@@ -100,6 +119,11 @@ class GamblingVpnService : VpnService() {
   private fun teardown() {
     running = false
     isRunning = false
+    try {
+      wakeFd?.let { Os.write(it, ByteArray(1), 0, 1) }
+    } catch (e: Exception) {
+      // loop already gone
+    }
     worker?.interrupt()
     worker = null
     try {
@@ -139,24 +163,55 @@ class GamblingVpnService : VpnService() {
       stopSelf()
       return
     }
+    if (!running) { // stopped while establishing
+      try { iface.close() } catch (e: Exception) {}
+      return
+    }
     vpnInterface = iface
 
     val input = FileInputStream(iface.fileDescriptor)
     val output = FileOutputStream(iface.fileDescriptor)
     val buffer = ByteArray(32767)
 
-    while (running && !Thread.currentThread().isInterrupted) {
-      val length = try {
-        input.read(buffer)
-      } catch (e: Exception) {
-        break
+    // Sleep until either a DNS packet arrives or teardown() pokes the wake
+    // pipe - no timer, so an idle shield costs no CPU wake-ups. (A bare
+    // blocking read() would keep tun0 alive after stop until a packet came.)
+    val pipe = try { Os.pipe() } catch (e: Exception) { null }
+    wakeFd = pipe?.get(1)
+    val tunPoll = StructPollfd().apply { fd = iface.fileDescriptor; events = OsConstants.POLLIN.toShort() }
+    val fds = if (pipe != null) {
+      arrayOf(tunPoll, StructPollfd().apply { fd = pipe[0]; events = OsConstants.POLLIN.toShort() })
+    } else {
+      arrayOf(tunPoll)
+    }
+    // Without a pipe (very unlikely) fall back to a 1 s timeout so stop still works.
+    val timeout = if (pipe != null) -1 else 1000
+    try {
+      while (running && !Thread.currentThread().isInterrupted) {
+        val ready = try {
+          Os.poll(fds, timeout)
+        } catch (e: Exception) {
+          break
+        }
+        if (!running) break
+        if (ready <= 0 || (tunPoll.revents.toInt() and OsConstants.POLLIN) == 0) continue
+        val length = try {
+          input.read(buffer)
+        } catch (e: Exception) {
+          break
+        }
+        if (length <= 0) continue
+        try {
+          handlePacket(buffer, length, output)
+        } catch (e: Exception) {
+          // A malformed packet must never kill the loop.
+        }
       }
-      if (length <= 0) continue
-      try {
-        handlePacket(buffer, length, output)
-      } catch (e: Exception) {
-        // A malformed packet must never kill the loop.
-      }
+    } finally {
+      wakeFd = null
+      pipe?.forEach { try { Os.close(it) } catch (e: Exception) {} }
+      try { iface.close() } catch (e: Exception) {}
+      if (vpnInterface === iface) vpnInterface = null
     }
   }
 
@@ -225,7 +280,7 @@ class GamblingVpnService : VpnService() {
     val last = lastEmit[hostname] ?: 0L
     if (now - last < EMIT_DEBOUNCE_MS) return
     lastEmit[hostname] = now
-    onGamblingSiteDetected?.invoke(hostname)
+    onGamblingSiteDetected?.invoke(hostname) ?: PendingDetections.add(this, "site", hostname)
   }
 
   // ── DNS + packet helpers ─────────────────────────────────────────

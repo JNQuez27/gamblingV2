@@ -1,11 +1,20 @@
-import { Stack } from 'expo-router';
+import { Stack, useRouter, type Href } from 'expo-router';
+import { useEffect, useRef } from 'react';
+import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
-import { View } from 'react-native';
+import { View, Platform, UIManager } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts, Nunito_400Regular, Nunito_700Bold, Nunito_800ExtraBold } from '@expo-google-fonts/nunito';
 import AppProvider, { useAppContext } from '@/providers/app-provider';
 import { DialogProvider } from '@/components/ui/DialogProvider';
 import OfflineBanner from '@/components/ui/OfflineBanner';
+import AppLockGate from '@/components/ui/AppLockGate';
+import { useAuth } from '@/hooks/useAuth';
+
+// Android (old architecture) needs this once for LayoutAnimation expand/collapse.
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
 
 function AppNav() {
   return (
@@ -21,13 +30,43 @@ function AppNav() {
       <Stack.Screen name="visit-logs" options={{ presentation: 'card' }} />
       <Stack.Screen name="weekly-checkin" options={{ presentation: 'card' }} />
       <Stack.Screen name="assessment" options={{ presentation: 'card' }} />
-      <Stack.Screen name="consultation" options={{ presentation: 'card' }} />
+      <Stack.Screen name="prices" options={{ presentation: 'card' }} />
+      <Stack.Screen name="milestones" options={{ presentation: 'card' }} />
+      <Stack.Screen name="settings/app-lock" options={{ presentation: 'card' }} />
+      <Stack.Screen name="settings/usual-bet" options={{ presentation: 'card' }} />
     </Stack>
   );
 }
 
 function AppScaffold() {
   const { isOffline } = useAppContext();
+  const router = useRouter();
+  const { isAuthenticated } = useAuth();
+
+  // Signed out (Log Out, Delete Account, lock-screen "Forgot?", expired
+  // session): wipe the screen history so Back can't return to the app, then
+  // show login. The one place every sign-out path routes through.
+  const wasAuthed = useRef(false);
+  useEffect(() => {
+    if (wasAuthed.current && !isAuthenticated) {
+      if (router.canDismiss()) router.dismissAll();
+      router.replace('/login');
+    }
+    wasAuthed.current = isAuthenticated;
+  }, [isAuthenticated, router]);
+
+  // Tapping a reminder notification opens the screen it points to
+  // (`data.route`), both while running and from a cold start.
+  useEffect(() => {
+    const go = (r?: Notifications.NotificationResponse | null) => {
+      const route = r?.notification.request.content.data?.route;
+      if (typeof route === 'string') router.push(route as Href);
+    };
+    Notifications.getLastNotificationResponseAsync().then((r) => setTimeout(() => go(r), 800)).catch(() => {});
+    const sub = Notifications.addNotificationResponseReceivedListener(go);
+    return () => sub.remove();
+  }, [router]);
+
   return (
     <View style={{ flex: 1 }}>
       <StatusBar style={isOffline ? 'light' : 'dark'} />
@@ -43,6 +82,7 @@ function AppScaffold() {
           <AppNav />
         </SafeAreaProvider>
       </View>
+      <AppLockGate />
     </View>
   );
 }

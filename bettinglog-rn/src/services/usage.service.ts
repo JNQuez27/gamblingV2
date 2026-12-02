@@ -28,6 +28,7 @@ export async function logGamblingOpen(
   appName: string,
   date: string,
   timeSpent = 0,
+  createdAt?: string, // real visit time, for detections logged later
 ): Promise<void> {
   const { error } = await supabase.from('gambling_usage_logs').insert({
     user_id: userId,
@@ -35,6 +36,7 @@ export async function logGamblingOpen(
     open_count: 1,
     time_spent: timeSpent,
     logged_date: date,
+    ...(createdAt ? { created_at: createdAt } : {}),
   });
   if (error) throw error;
 }

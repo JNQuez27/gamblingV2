@@ -7,9 +7,10 @@ import {
 } from '@/constants/gamblingApps';
 export type ShieldMode = 'detect' | 'block';
 import { sendImmediateAlert } from '@/services/notification.service';
-import { logGamblingOpen } from '@/services/usage.service';
 import { buildGamblingNudge } from '@/utils/nudgeEngine';
+import { getBaseBet, baseAmount } from '@/services/baseBet';
 import { todayKey } from '@/utils/date';
+import { gamblingKeyword } from '@/utils/gamblingKeywords';
 import type { SpendingSummary } from '@/types/spending';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -44,6 +45,8 @@ export interface MonitoringContext {
   getSpendingSummary?: () => SpendingSummary | null;
   getStreak?: () => number;
   onDetected?: (match: DetectionMatch) => void;
+  // Saves the open to Visit Logs (with offline outbox). `at` = epoch ms.
+  logOpen?: (name: string, at?: number) => Promise<void>;
 }
 
 // ── Consent + enabled prefs (on-device only) ─────────────────────
@@ -123,7 +126,80 @@ export function matchGamblingPackage(pkg: string): DetectionMatch | null {
   const found = GAMBLING_APP_PRESETS.find(
     (x) => x.androidPackage && p === x.androidPackage.toLowerCase(),
   );
-  return found ? { name: found.name, category: found.category, source: 'app' } : null;
+  if (found) return { name: found.name, category: found.category, source: 'app' };
+  const flagged = flaggedApps[pkg];
+  return flagged && flagged.gambling ? { name: flagged.label, source: 'app' } : null;
+}
+
+// ── Keyword-flagged apps (installed apps not in the catalog) ─────
+// Found by name/package keywords on this phone. Watched straight away
+// (gambling: true) until the user says otherwise; `confirmed` = the user
+// already answered "Is this a gambling app?". On-device only.
+const FLAGGED_KEY = 'gambling-flagged-apps:v1';
+export type FlaggedApp = { label: string; gambling: boolean; confirmed: boolean };
+let flaggedApps: Record<string, FlaggedApp> = {};
+
+async function loadFlagged(): Promise<void> {
+  try {
+    const raw = await AsyncStorage.getItem(FLAGGED_KEY);
+    flaggedApps = raw ? JSON.parse(raw) : {};
+  } catch {
+    flaggedApps = {};
+  }
+}
+
+async function saveFlagged(): Promise<void> {
+  try {
+    await AsyncStorage.setItem(FLAGGED_KEY, JSON.stringify(flaggedApps));
+  } catch {
+    // storage unavailable - flags are rebuilt on the next scan
+  }
+}
+
+// Look through the phone's launcher apps for gambling keywords. New matches
+// are watched immediately; returns the ones the user hasn't answered yet.
+export async function scanInstalledApps(): Promise<{ package: string; label: string }[]> {
+  await loadFlagged();
+  if (!NativeMonitor || Platform.OS !== 'android') return [];
+  let apps: { package: string; label: string }[] = [];
+  try {
+    apps = NativeMonitor.getLaunchableApps();
+  } catch {
+    return [];
+  }
+  let changed = false;
+  for (const a of apps) {
+    if (flaggedApps[a.package] || matchGamblingPackage(a.package)) continue;
+    if (gamblingKeyword(a.package, a.label)) {
+      flaggedApps[a.package] = { label: a.label, gambling: true, confirmed: false };
+      changed = true;
+    }
+  }
+  if (changed) {
+    await saveFlagged();
+    refreshWatchlist();
+  }
+  const installed = new Set(apps.map((a) => a.package));
+  return Object.entries(flaggedApps)
+    .filter(([pkg, f]) => !f.confirmed && installed.has(pkg))
+    .map(([pkg, f]) => ({ package: pkg, label: f.label }));
+}
+
+// The user's answer to "Is X a gambling app?".
+export async function confirmFlaggedApp(pkg: string, gambling: boolean): Promise<void> {
+  const f = flaggedApps[pkg];
+  if (!f) return;
+  flaggedApps[pkg] = { ...f, gambling, confirmed: true };
+  await saveFlagged();
+  refreshWatchlist();
+}
+
+function refreshWatchlist(): void {
+  try {
+    NativeMonitor?.setWatchlist(watchlistPackages());
+  } catch {
+    // module gone
+  }
 }
 
 // ── Native-module seam ───────────────────────────────────────────
@@ -148,9 +224,11 @@ export function getGamblingAppIcon(pkg: string): string | null {
 
 // Every catalog entry with a known Android package - what the service watches.
 function watchlistPackages(): string[] {
-  return GAMBLING_APP_PRESETS
+  const catalog = GAMBLING_APP_PRESETS
     .map((p) => p.androidPackage)
     .filter((pkg): pkg is string => Boolean(pkg));
+  const flagged = Object.entries(flaggedApps).filter(([, f]) => f.gambling).map(([pkg]) => pkg);
+  return [...new Set([...catalog, ...flagged])];
 }
 
 // Every gambling domain the VPN shield inspects DNS lookups against: preset
@@ -195,21 +273,17 @@ let nativeSub: { remove: () => void } | null = null;
 
 // Core reaction to a detected gambling app/site.
 export async function handleDetection(match: DetectionMatch): Promise<void> {
-  // Always log the open - even when the nudge is throttled - so the smart-math
-  // and usage bands stay accurate.
-  if (ctx?.userId) {
-    try {
-      await logGamblingOpen(ctx.userId, match.name, todayKey());
-    } catch {
-      // offline / RLS - the nudge below still helps in the moment.
-    }
-  }
+  // Always log the open - even when the nudge is throttled - so Visit Logs,
+  // the bell and the usage bands stay accurate. logOpen queues it if offline.
+  await ctx?.logOpen?.(match.name).catch(() => {});
   ctx?.onDetected?.(match);
 
   const key = `${match.source}:${match.name.toLowerCase()}`;
   if (!canNudgeFor(key)) return;
 
+  const base = await getBaseBet();
   const nudge = buildGamblingNudge({
+    baseBet: base ? baseAmount(base) : null,
     appName: match.name,
     source: match.source,
     spendingSummary: ctx?.getSpendingSummary?.() ?? null,
@@ -235,6 +309,22 @@ export async function reportGamblingOpen(
       ? matchGamblingUrl(nameOrUrl) ?? { name: nameOrUrl, source }
       : { name: nameOrUrl, source };
   await handleDetection(match);
+}
+
+// Log detections the native monitor parked while JS was gone (app swiped away).
+// No nudge for these - the moment has passed - but they belong in Visit Logs.
+export async function drainPendingDetections(): Promise<void> {
+  if (!NativeMonitor || !ctx?.logOpen) return;
+  let pending: { kind: 'app' | 'site'; value: string; at: number }[] = [];
+  try {
+    pending = NativeMonitor.takePendingDetections();
+  } catch {
+    return;
+  }
+  for (const p of pending) {
+    const name = p.kind === 'site' ? matchGamblingUrl(p.value)?.name ?? p.value : matchGamblingPackage(p.value)?.name ?? p.value;
+    await ctx.logOpen(name, p.at).catch(() => {});
+  }
 }
 
 // Subscribe to the native events (idempotent - cheap and safe to call early).
@@ -307,6 +397,8 @@ export async function startMonitoring(context: MonitoringContext): Promise<void>
   }
 
   attachNativeListeners();
+  await loadFlagged(); // before the watchlist / pending names are built
+  await drainPendingDetections();
 
   // Consent gate: each mechanism only runs when the user explicitly enabled it.
   const prefs = await getMonitorPrefs();
@@ -314,8 +406,25 @@ export async function startMonitoring(context: MonitoringContext): Promise<void>
   if (prefs.siteConsentGranted && prefs.siteEnabled) startShieldService(prefs.blockMode);
 }
 
+// App closing / screens unmounting: drop the JS listeners ONLY. The native
+// services keep protecting in the background and park detections in their
+// queue (drained on next start). Stopping them here used to switch protection
+// off whenever the app was swiped away.
+export function detachMonitoring(): void {
+  nativeSub?.remove();
+  nativeSub = null;
+  ctx = null;
+}
+
+// Sign-out: stop the native services too (no account to log visits to) and
+// discard anything still queued so it can't land in the next account.
 export function stopMonitoring(): void {
   if (isNativeMonitorAvailable()) {
+    try {
+      NativeMonitor!.takePendingDetections();
+    } catch {
+      // module gone
+    }
     try {
       NativeMonitor!.stopMonitoring();
     } catch {

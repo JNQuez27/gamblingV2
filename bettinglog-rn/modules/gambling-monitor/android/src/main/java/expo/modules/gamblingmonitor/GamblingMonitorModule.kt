@@ -42,13 +42,22 @@ class GamblingMonitorModule : Module() {
 
     Events("GamblingAppDetected", "GamblingSiteDetected")
 
-    OnCreate {
+    // Wire the services to JS only while JS is actually listening. With no
+    // listener (app closed, JS detached) the callbacks are null and the
+    // services park detections in PendingDetections instead of emitting into
+    // the void.
+    OnStartObserving {
       GamblingMonitorService.onGamblingAppDetected = { pkg ->
         sendEvent("GamblingAppDetected", mapOf("package" to pkg))
       }
       GamblingVpnService.onGamblingSiteDetected = { host ->
         sendEvent("GamblingSiteDetected", mapOf("url" to host))
       }
+    }
+
+    OnStopObserving {
+      GamblingMonitorService.onGamblingAppDetected = null
+      GamblingVpnService.onGamblingSiteDetected = null
     }
 
     OnDestroy {
@@ -91,6 +100,26 @@ class GamblingMonitorModule : Module() {
     // the package isn't installed/visible. All on-device (no network); the
     // package must be declared in the manifest <queries> to be visible on
     // Android 11+ (see plugins/withGamblingAppQueries).
+    // Every app with a launcher icon (name + package), excluding BettingLog
+    // itself. Read on-device only; JS keyword-matches it to find gambling apps
+    // that aren't in the fixed catalog (most PH gambling apps are APK-only, so
+    // their package names can't be known in advance). Visibility comes from a
+    // <queries> MAIN/LAUNCHER intent, not QUERY_ALL_PACKAGES.
+    Function("getLaunchableApps") {
+      val context = appContext.reactContext ?: return@Function emptyList<Map<String, String>>()
+      val pm = context.packageManager
+      val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+      try {
+        pm.queryIntentActivities(intent, 0)
+          .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+          .filter { it.first != context.packageName }
+          .distinctBy { it.first }
+          .map { mapOf("package" to it.first, "label" to it.second) }
+      } catch (e: Exception) {
+        emptyList<Map<String, String>>()
+      }
+    }
+
     Function("getAppIcon") { pkg: String ->
       val context = appContext.reactContext ?: return@Function null
       try {
@@ -171,9 +200,25 @@ class GamblingMonitorModule : Module() {
       true
     }
 
+    // Ask the running service to close its tunnel and stop itself (see
+    // GamblingVpnService.ACTION_STOP). stopService() is kept as a fallback.
     Function("stopWebsiteShield") {
-      val context = appContext.reactContext
-      context?.stopService(Intent(context, GamblingVpnService::class.java))
+      val context = appContext.reactContext ?: return@Function null
+      if (GamblingVpnService.isRunning) {
+        try {
+          context.startService(Intent(context, GamblingVpnService::class.java).setAction(GamblingVpnService.ACTION_STOP))
+        } catch (e: Exception) {
+          // background start not allowed - fall through to stopService
+        }
+      }
+      context.stopService(Intent(context, GamblingVpnService::class.java))
+      null
+    }
+
+    // Detections that happened while JS was gone; returns and clears them.
+    Function("takePendingDetections") {
+      val context = appContext.reactContext ?: return@Function emptyList<Map<String, Any>>()
+      PendingDetections.takeAll(context)
     }
 
     OnActivityResult { _, payload ->

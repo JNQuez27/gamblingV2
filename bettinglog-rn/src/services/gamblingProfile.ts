@@ -24,6 +24,26 @@ export async function getChosenApps(): Promise<string[]> {
   }
 }
 
+// Names typed under "Others" (apps/sites not in the preset list).
+const OTHER_KEY = 'other_gambling_apps_v1';
+
+export async function saveOtherApps(names: string[]): Promise<void> {
+  try {
+    await AsyncStorage.setItem(OTHER_KEY, JSON.stringify(names));
+  } catch {
+    // Non-fatal, like saveChosenApps.
+  }
+}
+
+export async function getOtherApps(): Promise<string[]> {
+  try {
+    const raw = await AsyncStorage.getItem(OTHER_KEY);
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 // The gambling categories the chosen apps fall under. "Others" maps to 'other'
 // (which the Learn screen treats as "no specific focus -> random").
 export function categoriesFor(names: string[]): GamblingCategory[] {

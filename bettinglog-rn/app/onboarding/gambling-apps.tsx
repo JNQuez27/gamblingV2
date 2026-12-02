@@ -5,7 +5,8 @@ import Svg, { Circle, Rect, Path } from 'react-native-svg';
 import { Colors } from '@/constants/colors';
 import { GAMBLING_APP_PRESETS } from '@/constants/gamblingApps';
 import { detectedAppNames } from '@/services/appDetection.service';
-import { saveChosenApps, OTHERS } from '@/services/gamblingProfile';
+import { saveChosenApps, saveOtherApps, OTHERS } from '@/services/gamblingProfile';
+import OtherAppsInput, { cleanOtherApps } from '@/components/ui/OtherAppsInput';
 import { IconSmartphone } from '@/components/ui/icons';
 import OnboardingScaffold, { OnboardingCTA, PopIn } from '@/components/onboarding/OnboardingScaffold';
 
@@ -43,6 +44,7 @@ export default function GamblingAppsScreen() {
   const router = useRouter();
   const [selected, setSelected] = useState<string[]>([]);
   const [detected, setDetected] = useState<string[]>([]);
+  const [others, setOthers] = useState<string[]>([]);
 
   useEffect(() => {
     detectedAppNames()
@@ -70,6 +72,7 @@ export default function GamblingAppsScreen() {
           label={selected.length ? 'Continue' : 'Skip for now'}
           onPress={async () => {
             await saveChosenApps(selected);
+            if (selected.includes(OTHERS)) await saveOtherApps(cleanOtherApps(others));
             router.push('/onboarding/protect');
           }}
         />
@@ -123,6 +126,7 @@ export default function GamblingAppsScreen() {
             </Text>
           </TouchableOpacity>
         </PopIn>
+        {selected.includes(OTHERS) && <OtherAppsInput value={others} onChange={setOthers} />}
       </View>
 
       {selected.length > 0 && (

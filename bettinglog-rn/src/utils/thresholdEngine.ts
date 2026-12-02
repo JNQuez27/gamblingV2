@@ -56,6 +56,6 @@ export function explainBand(band: UsageBand): string {
     case 'high':
       return 'Strong reinforcement - the habit is getting easier to trigger.';
     case 'severe':
-      return 'This looks like a compulsive pattern. Consider a consultation.';
+      return 'This looks like a compulsive pattern. Consider talking it through with a professional.';
   }
 }

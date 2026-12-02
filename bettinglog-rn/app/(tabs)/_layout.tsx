@@ -5,8 +5,8 @@ import {
   StyleSheet,
   Animated,
   Easing,
-  Platform,
   useWindowDimensions,
+  InteractionManager,
 } from 'react-native';
 import { Tabs } from 'expo-router';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
@@ -14,7 +14,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path, Circle, Polyline } from 'react-native-svg';
 import { Colors } from '@/constants/colors';
 
-const USE_NATIVE = Platform.OS !== 'web';
 
 // Bar geometry. The active tab's icon rides in a bubble raised above the bar;
 // a background-colored "notch" circle bites into the bar underneath it.
@@ -92,6 +91,16 @@ function SlimeTabBar({ state, navigation }: BottomTabBarProps) {
   const labelAnims = useRef(state.routes.map((_, i) => new Animated.Value(i === state.index ? 0 : 1))).current;
   const mounted = useRef(false);
 
+  // Build the Diary tab in the background once the first screen has settled,
+  // so tapping it later only switches screens (its first build takes ~1 s).
+  useEffect(() => {
+    const t = setTimeout(() => {
+      InteractionManager.runAfterInteractions(() => navigation.preload('diary'));
+    }, 1500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (!mounted.current) {
       mounted.current = true;
@@ -104,25 +113,25 @@ function SlimeTabBar({ state, navigation }: BottomTabBarProps) {
       toValue: slotCenter(state.index),
       friction: 6.5,
       tension: 70,
-      useNativeDriver: USE_NATIVE,
+      useNativeDriver: true,
     }).start();
 
     // Gooey squash while moving, spring back on arrival.
     squash.setValue(0);
     Animated.sequence([
-      Animated.timing(squash, { toValue: 1, duration: 110, easing: Easing.out(Easing.quad), useNativeDriver: USE_NATIVE }),
-      Animated.spring(squash, { toValue: 0, friction: 4, tension: 120, useNativeDriver: USE_NATIVE }),
+      Animated.timing(squash, { toValue: 1, duration: 110, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+      Animated.spring(squash, { toValue: 0, friction: 4, tension: 120, useNativeDriver: true }),
     ]).start();
 
     // New icon pops into the bubble.
     iconPop.setValue(0);
-    Animated.spring(iconPop, { toValue: 1, friction: 6, tension: 120, useNativeDriver: USE_NATIVE }).start();
+    Animated.spring(iconPop, { toValue: 1, friction: 6, tension: 120, useNativeDriver: true }).start();
 
     // Dot fades back in once the bubble has landed.
     dotAnim.setValue(0);
     Animated.sequence([
       Animated.delay(170),
-      Animated.timing(dotAnim, { toValue: 1, duration: 200, easing: Easing.out(Easing.ease), useNativeDriver: USE_NATIVE }),
+      Animated.timing(dotAnim, { toValue: 1, duration: 200, easing: Easing.out(Easing.ease), useNativeDriver: true }),
     ]).start();
 
     // Labels: the active tab's label fades out (its icon rides the bubble),
@@ -132,7 +141,7 @@ function SlimeTabBar({ state, navigation }: BottomTabBarProps) {
         toValue: i === state.index ? 0 : 1,
         duration: 220,
         easing: Easing.out(Easing.ease),
-        useNativeDriver: USE_NATIVE,
+        useNativeDriver: true,
       }).start(),
     );
   }, [state.index, slotW]);

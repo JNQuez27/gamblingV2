@@ -99,7 +99,7 @@ export default function ProtectScreen() {
       title="Catch the urge early"
       subtitle="The app can watch for gambling apps and websites and gently nudge you the moment one opens - your best chance to pause. Turn on what you're comfortable with; you can change this anytime in Settings."
       illustration={<ShieldIllustration />}
-      footer={<OnboardingCTA label="Continue" onPress={() => router.push('/onboarding/baseline')} />}
+      footer={<OnboardingCTA label="Continue" onPress={() => router.push('/onboarding/usual-bet')} />}
     >
       {!available && (
         <Text style={styles.unavailable}>

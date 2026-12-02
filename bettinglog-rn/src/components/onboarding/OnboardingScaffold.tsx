@@ -13,7 +13,6 @@ import {
   StyleSheet,
   Animated,
   Easing,
-  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -21,8 +20,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path } from 'react-native-svg';
 import { Colors } from '@/constants/colors';
 
-const USE_NATIVE = Platform.OS !== 'web';
-const TOTAL_STEPS = 5;
+const TOTAL_STEPS = 6;
 
 export default function OnboardingScaffold({
   step,
@@ -32,6 +30,7 @@ export default function OnboardingScaffold({
   children,
   footer,
   showBack = true,
+  stickyHeaderIndices,
 }: {
   step: number;
   title: string;
@@ -40,6 +39,8 @@ export default function OnboardingScaffold({
   children: React.ReactNode;
   footer: React.ReactNode;
   showBack?: boolean;
+  /** Indexes of scroll children that stick to the top (title = 0, subtitle = 1, then the screen's own children). */
+  stickyHeaderIndices?: number[];
 }) {
   const router = useRouter();
   const fill = useRef(new Animated.Value(0)).current; // active progress segment
@@ -49,11 +50,11 @@ export default function OnboardingScaffold({
   useEffect(() => {
     // Width animation can't ride the native driver.
     Animated.timing(fill, { toValue: 1, duration: 600, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
-    Animated.timing(enter, { toValue: 1, duration: 420, easing: Easing.out(Easing.ease), useNativeDriver: USE_NATIVE }).start();
+    Animated.timing(enter, { toValue: 1, duration: 420, easing: Easing.out(Easing.ease), useNativeDriver: true }).start();
     Animated.loop(
       Animated.sequence([
-        Animated.timing(float, { toValue: 1, duration: 1800, easing: Easing.inOut(Easing.ease), useNativeDriver: USE_NATIVE }),
-        Animated.timing(float, { toValue: 0, duration: 1800, easing: Easing.inOut(Easing.ease), useNativeDriver: USE_NATIVE }),
+        Animated.timing(float, { toValue: 1, duration: 1800, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+        Animated.timing(float, { toValue: 0, duration: 1800, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
       ])
     ).start();
   }, []);
@@ -115,7 +116,7 @@ export default function OnboardingScaffold({
           transform: [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }],
         }}
       >
-        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" stickyHeaderIndices={stickyHeaderIndices}>
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.subtitle}>{subtitle}</Text>
           {children}
@@ -165,7 +166,7 @@ export function PopIn({ index = 0, children }: { index?: number; children: React
   useEffect(() => {
     Animated.sequence([
       Animated.delay(150 + Math.min(index, 8) * 70),
-      Animated.spring(v, { toValue: 1, friction: 7, tension: 90, useNativeDriver: USE_NATIVE }),
+      Animated.spring(v, { toValue: 1, friction: 7, tension: 90, useNativeDriver: true }),
     ]).start();
   }, []);
   return (

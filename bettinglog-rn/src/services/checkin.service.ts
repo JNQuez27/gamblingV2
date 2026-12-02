@@ -44,14 +44,3 @@ export async function submitWeeklyCheckin(
   });
   if (error) throw error;
 }
-
-// True when no check-in exists for the week containing "now".
-export async function isCheckinDue(): Promise<boolean> {
-  const { data, error } = await supabase
-    .from('weekly_checkins')
-    .select('id')
-    .eq('week_start', weekStartKey())
-    .maybeSingle();
-  if (error) throw error;
-  return !data;
-}

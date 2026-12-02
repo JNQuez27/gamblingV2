@@ -1,14 +1,24 @@
 import 'react-native-url-polyfill/auto';
-import { Platform, AppState } from 'react-native';
+import { AppState } from 'react-native';
 import { createClient } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
+import * as ExpoCrypto from 'expo-crypto';
+
+// Hermes has no WebCrypto. Supabase's PKCE flow (Google sign-in, password
+// reset) needs crypto.getRandomValues + crypto.subtle.digest for a SHA-256
+// code challenge; without them it warns and falls back to the weaker "plain"
+// method. Back both with expo-crypto.
+const g = globalThis as any;
+g.crypto ??= {};
+g.crypto.getRandomValues ??= ExpoCrypto.getRandomValues;
+g.crypto.subtle ??= {
+  digest: (algorithm: string, data: BufferSource) =>
+    ExpoCrypto.digest(algorithm as ExpoCrypto.CryptoDigestAlgorithm, data),
+};
 
 // Where Supabase keeps the auth session.
 //
-// On Android (the production target) tokens live in the device's encrypted
-// SecureStore. SecureStore is native-only, so for the browser dev-preview
-// (`npm run dev`) we fall back to localStorage - enough to click through the
-// UI without crashing. Production is always Android.
+// On Android tokens live in the device's encrypted SecureStore.
 //
 // IMPORTANT: SecureStore rejects values larger than 2048 bytes on Android. A
 // Supabase session (access-token JWT + refresh token + user object with
@@ -71,13 +81,8 @@ const nativeAdapter = {
   },
 };
 
-const webAdapter = {
-  getItem: async (key: string) => globalThis.localStorage?.getItem(key) ?? null,
-  setItem: async (key: string, value: string) => globalThis.localStorage?.setItem(key, value),
-  removeItem: async (key: string) => globalThis.localStorage?.removeItem(key),
-};
 
-const storageAdapter = Platform.OS === 'web' ? webAdapter : nativeAdapter;
+const storageAdapter = nativeAdapter;
 
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
@@ -103,10 +108,8 @@ export const supabase = createClient(url ?? '', anonKey ?? '', {
 // running. Tie it to app foreground/background so the ~1h access token gets
 // refreshed in time - without this, calls after the app sits idle fail with
 // "JWT expired". (Supabase RN docs.)
-if (Platform.OS !== 'web') {
-  AppState.addEventListener('change', (state) => {
-    if (state === 'active') supabase.auth.startAutoRefresh();
-    else supabase.auth.stopAutoRefresh();
-  });
-  supabase.auth.startAutoRefresh(); // kick it off for the current foreground session
-}
+AppState.addEventListener('change', (state) => {
+  if (state === 'active') supabase.auth.startAutoRefresh();
+  else supabase.auth.stopAutoRefresh();
+});
+supabase.auth.startAutoRefresh(); // kick it off for the current foreground session
