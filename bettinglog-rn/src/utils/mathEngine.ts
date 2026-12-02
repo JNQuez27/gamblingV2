@@ -21,11 +21,6 @@ export function opportunityCost(amount: number): string {
   return `${peso(amount)} ≈ ${rides} jeepney rides`;
 }
 
-// "At ₱1,500/week you're on track for ₱78,000 this year."
-export function yearlyProjection(weeklySpend: number): string {
-  return `At ${peso(weeklySpend)}/week you're on track for ${peso(weeklySpend * 52)} this year.`;
-}
-
 // "You're at 85% of your ₱5,000 limit - ₱750 left."
 export function limitProximity(summary: SpendingSummary): string {
   if (summary.isOverLimit) {
@@ -34,12 +29,3 @@ export function limitProximity(summary: SpendingSummary): string {
   return `You're at ${summary.percentUsed}% of your ${peso(summary.limit)} limit - ${peso(summary.remaining)} left.`;
 }
 
-// "You opened gambling apps 34× this week, up 21% from last week."
-export function frequencyMath(thisWeek: number, lastWeek: number): string {
-  if (lastWeek === 0) {
-    return `You opened gambling apps ${thisWeek}× this week.`;
-  }
-  const change = Math.round(((thisWeek - lastWeek) / lastWeek) * 100);
-  const direction = change >= 0 ? `up ${change}%` : `down ${Math.abs(change)}%`;
-  return `You opened gambling apps ${thisWeek}× this week, ${direction} from last week.`;
-}

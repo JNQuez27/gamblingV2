@@ -37,7 +37,3 @@ export async function addDiaryEntry(
   return fromRow(data);
 }
 
-export async function deleteDiaryEntry(id: string): Promise<void> {
-  const { error } = await supabase.from('diary_entries').delete().eq('id', id);
-  if (error) throw error;
-}

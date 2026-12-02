@@ -60,5 +60,3 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   tagline: { fontFamily: 'Nunito_400Regular', color: NAVY, letterSpacing: -0.3, marginTop: 10 },
 });
-
-export default Logo;

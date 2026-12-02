@@ -63,3 +63,10 @@ export function emailProblem(e: string): string | null {
   if (!/^[^\s@]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}$/.test(e.trim())) return 'Enter a valid email address, like name@gmail.com.';
   return null;
 }
+
+// Gender options for onboarding and Edit Profile.
+export const GENDERS = [
+  { value: 'male', label: 'Male' },
+  { value: 'female', label: 'Female' },
+  { value: 'prefer_not', label: 'Prefer not to say' },
+];

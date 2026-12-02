@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 export const Colors = {
   primary: '#5b9bd5',
   primaryDark: '#3a7dbf',
@@ -22,3 +24,6 @@ export const Colors = {
   // screens share one source of truth instead of repeating the hex triplet.
   headerGradient: ['#e8f4fd', '#d4eaf7', '#c8e8e0'],
 } as const;
+
+// Serif face for handwritten-style diary text.
+export const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';

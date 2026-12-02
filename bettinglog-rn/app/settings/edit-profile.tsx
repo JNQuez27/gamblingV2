@@ -13,13 +13,8 @@ import BirthdateField from '@/components/ui/BirthdateField';
 import { IconPencil } from '@/components/ui/icons';
 import { updateProfile, getMyBio } from '@/services/auth.service';
 import { prettyDate, todayKey } from '@/utils/date';
-import { unlocksOn, stampChanges, usernameProblem, EDIT_COOLDOWN_DAYS, type Lockable, type LockableValues } from '@/utils/profileEdits';
+import { unlocksOn, stampChanges, usernameProblem, EDIT_COOLDOWN_DAYS, GENDERS, type Lockable, type LockableValues } from '@/utils/profileEdits';
 
-const GENDERS = [
-  { value: 'male', label: 'Male' },
-  { value: 'female', label: 'Female' },
-  { value: 'prefer_not', label: 'Prefer not to say' },
-];
 const FIELD_NAME: Record<Lockable, string> = {
   first_name: 'First name',
   middle_name: 'Middle name',

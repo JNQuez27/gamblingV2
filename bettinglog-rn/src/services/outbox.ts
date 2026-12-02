@@ -39,10 +39,6 @@ export async function enqueue(type: string, payload: Record<string, unknown>): P
   await writeAll(ops);
 }
 
-export async function pendingCount(): Promise<number> {
-  return (await readAll()).length;
-}
-
 // Replay queued ops oldest-first. Stops at the first failure (likely still
 // offline) and keeps the remaining ops for the next attempt. Returns how many
 // synced. `replay` should throw on failure so we know to stop.

@@ -56,11 +56,3 @@ export const GAMBLING_WEBSITE_DOMAINS: string[] = [
   'pinnacle.com',
 ];
 
-export const GAMBLING_CATEGORIES: GamblingCategory[] = [
-  'casino',
-  'sports',
-  'e-sabong',
-  'lottery',
-  'poker',
-  'other',
-];

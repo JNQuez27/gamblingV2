@@ -39,7 +39,7 @@ import { visitRiskLevel } from '@/utils/thresholdEngine';
 import { pgsiRisk } from '@/utils/scoring';
 import { k10Band, k10BandMessage } from '@/constants/k10';
 import { isSlipNote } from '@/utils/diary';
-import { todayKey, daysBetween } from '@/utils/date';
+import { todayKey, daysBetween, shortMonthDay, shortMonthYear } from '@/utils/date';
 import type { TBPStatus } from '@/types/psychology';
 import {
   IconBookOpen,
@@ -219,8 +219,7 @@ export default function ProfileScreen() {
   // Personal counters - computed from live state. Order: the two screening
   // scores first (where you stand now), then the behaviour you log. Tapping a
   // score opens ScoreInfoModal; Diary entries opens the Diary tab.
-  const shortDate = (iso: string) =>
-    new Date(iso).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
+  const shortDate = (iso: string) => shortMonthDay(new Date(iso));
   const [scoreInfo, setScoreInfo] = useState<ScoreInfo | null>(null);
 
   const pgsi = latestAssessment?.totalScore;
@@ -393,7 +392,7 @@ export default function ProfileScreen() {
   ).length;
 
   const memberSince = user?.createdAt
-    ? new Date(user.createdAt).toLocaleDateString('en-PH', { month: 'short', year: 'numeric' })
+    ? shortMonthYear(new Date(user.createdAt))
     : null;
 
   // Milestones - the user's focus picks, else the ones closest to done.

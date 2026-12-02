@@ -22,10 +22,3 @@ export async function loadSnapshot<T>(userId: string): Promise<T | null> {
   }
 }
 
-export async function clearSnapshot(userId: string): Promise<void> {
-  try {
-    await AsyncStorage.removeItem(PREFIX + userId);
-  } catch {
-    // ignore
-  }
-}

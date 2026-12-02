@@ -46,16 +46,3 @@ export function visitRiskLevel(
   return 'low';
 }
 
-// Plain-language reason shown to the user, so the number never feels arbitrary.
-export function explainBand(band: UsageBand): string {
-  switch (band) {
-    case 'controlled':
-      return 'The habit is not being reinforced. Keep it up.';
-    case 'elevated':
-      return 'Repetition is building. Each open strengthens the habit loop.';
-    case 'high':
-      return 'Strong reinforcement - the habit is getting easier to trigger.';
-    case 'severe':
-      return 'This looks like a compulsive pattern. Consider talking it through with a professional.';
-  }
-}

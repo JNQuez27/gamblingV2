@@ -21,11 +21,10 @@ import {
   Dimensions,
   Animated,
   Easing,
-  Platform,
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import Svg, { Path, Rect, Circle } from 'react-native-svg';
-import { Colors } from '@/constants/colors';
+import { Colors, SERIF } from '@/constants/colors';
 import { SLIP } from '@/constants/moods';
 import { useAppContext } from '@/hooks/useAppContext';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
@@ -39,8 +38,6 @@ const { width: SCREEN_W } = Dimensions.get('window');
 
 // Serif body to match the Diary Notes "paper" journal treatment (Noto Serif on
 // Android, Georgia on iOS).
-const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
-
 const NODE = 64;
 const LEVEL_GAP = 180; // roomy enough for the badge + mascot stack above today
 const TOP_PAD = 130;

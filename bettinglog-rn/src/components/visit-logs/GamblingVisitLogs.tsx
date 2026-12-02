@@ -4,6 +4,7 @@ import Svg, { Path } from 'react-native-svg';
 import { Colors } from '@/constants/colors';
 import { useAppContext } from '@/hooks/useAppContext';
 import { visitRiskLevel } from '@/utils/thresholdEngine';
+import { shortMonthDay, clockTime } from '@/utils/date';
 import { useGamblingLogos } from '@/hooks/useGamblingLogos';
 import { IconDice, IconGlobe, IconSearch } from '@/components/ui/icons';
 
@@ -81,11 +82,10 @@ export default function GamblingVisitLogs() {
     const today = new Date();
     const yesterday = new Date(today);
     yesterday.setDate(yesterday.getDate() - 1);
-    let dateStr = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    let dateStr = shortMonthDay(date);
     if (date.toDateString() === today.toDateString()) dateStr = 'Today';
     else if (date.toDateString() === yesterday.toDateString()) dateStr = 'Yesterday';
-    const timeStr = date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
-    return { date: dateStr, time: timeStr };
+    return { date: dateStr, time: clockTime(date) };
   };
 
   const formatDuration = (seconds?: number) => {

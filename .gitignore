@@ -67,5 +67,6 @@ bettinglog-rn/supabase/.temp/
 # demo data / dev-only scripts
 bettinglog-rn/fhir-payload.json
 bettinglog-rn/scripts/fhir-demo.ps1
+bettinglog-rn/supabase/dev-seed-user.sql
 # docs and exports
 docs/

@@ -98,8 +98,7 @@ bettinglog-rn/
 ├── scripts/release.js      # builds a versioned release APK
 ├── supabase/
 │   ├── migrations/         # database schema + RLS (source of truth)
-│   ├── functions/          # Edge Functions: price-sync, fhir-export
-│   └── dev-seed-user.sql   # DEV ONLY - a known demo login user
+│   └── functions/          # Edge Functions: price-sync, fhir-export
 └── app.json                # Expo config (Android-first)
 ```
 
@@ -153,8 +152,6 @@ Run every file in `supabase/migrations/` in order (`0001` → `0013`) via the Su
 | `0013_visualized_wagers.sql` | Saves amounts checked in "What's the bet really worth?" |
 
 Then enable **Email** auth (and disable "Confirm email" for development).
-
-**Optional (development only):** `supabase/dev-seed-user.sql` creates a known demo login user. Never run it on a production database.
 
 ### Running the App
 

@@ -9,13 +9,12 @@ import {
   StyleSheet,
   Animated,
   Easing,
-  Platform,
   useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path } from 'react-native-svg';
-import { Colors } from '@/constants/colors';
+import { Colors, SERIF } from '@/constants/colors';
 import { MOOD_COLOR } from '@/constants/moods';
 import JourneyMap from '@/components/diary/JourneyMap';
 import ExpandableText from '@/components/ui/ExpandableText';
@@ -50,8 +49,6 @@ const moodMeta = (label: string) =>
 
 // Serif body gives the notes a warm, handwritten-journal feel (Soft UI /
 // wellness direction). RN maps 'serif' to Noto Serif on Android; Georgia on iOS.
-const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
-
 // Just the clock time, e.g. "9:41 AM" - the day is shown as a group header now.
 function timeOf(entry: DiaryEntry): string {
   return clockTime(new Date(entry.createdAt || entry.date));

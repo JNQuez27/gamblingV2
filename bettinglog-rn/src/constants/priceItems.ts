@@ -1,6 +1,7 @@
 import type React from 'react';
 import { PH_ALTERNATIVES } from '@/constants/phPrices';
 import type { LocalPrice } from '@/hooks/usePrices';
+import { shortMonthDay, shortMonthYear } from '@/utils/date';
 import {
   IconBowl,
   IconBus,
@@ -137,13 +138,13 @@ const asDate = (iso?: string) => new Date(`${iso ?? ''}T00:00:00`);
 
 // Short per-row source for the Price list: "Market · Sep 8",
 // "PSA average · Sep 2026", "Reference estimate".
+const day = (p: LocalPrice) => shortMonthDay(asDate(p.asOf));
+const month = (p: LocalPrice) => shortMonthYear(asDate(p.asOf));
+
 export function sourceShort(p: LocalPrice): string {
-  if (p.source === 'bantay_presyo')
-    return `Market · ${asDate(p.asOf).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })}`;
-  if (p.source === 'doe')
-    return `DOE weekly · ${asDate(p.asOf).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })}`;
-  if (p.source === 'psa')
-    return `PSA average · ${asDate(p.asOf).toLocaleDateString('en-PH', { month: 'short', year: 'numeric' })}`;
+  if (p.source === 'bantay_presyo') return `Market · ${day(p)}`;
+  if (p.source === 'doe') return `DOE weekly · ${day(p)}`;
+  if (p.source === 'psa') return `PSA average · ${month(p)}`;
   return 'Reference estimate';
 }
 
@@ -152,12 +153,9 @@ export const pesoPrice = (n: number) =>
   `₱${n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 export function describeSources(prices: LocalPrice[]): string {
   const label = (p: LocalPrice) =>
-    p.source === 'bantay_presyo'
-      ? `DA Bantay Presyo, ${asDate(p.asOf).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })}`
-      : p.source === 'doe'
-        ? `DOE, week to ${asDate(p.asOf).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })}`
-        : p.source === 'psa'
-          ? `PSA, ${asDate(p.asOf).toLocaleDateString('en-PH', { month: 'short', year: 'numeric' })}`
+    p.source === 'bantay_presyo' ? `DA Bantay Presyo, ${day(p)}`
+      : p.source === 'doe' ? `DOE, week to ${day(p)}`
+        : p.source === 'psa' ? `PSA, ${month(p)}`
           : 'reference estimate';
   return [...new Set(prices.map(label))].join(' · ');
 }

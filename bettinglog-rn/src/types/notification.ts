@@ -3,14 +3,6 @@
 // recurring check-in prompt.
 export type NotificationKind = 'math' | 'checklist' | 'weekly';
 
-export interface AppNotification {
-  id: string;
-  kind: NotificationKind;
-  title: string;
-  body: string;
-  sentAt: string;
-}
-
 export interface NotificationPreferences {
   mathEngine: boolean;
   checklist: boolean;

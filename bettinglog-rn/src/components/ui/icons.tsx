@@ -240,18 +240,6 @@ export function IconChevronRight(p: IconProps) {
   );
 }
 
-export function IconCalendarCheck(p: IconProps) {
-  return (
-    <Svg {...frameProps(p)}>
-      <Rect x="3" y="4" width="18" height="18" rx="2" />
-      <Path d="M16 2v4" />
-      <Path d="M8 2v4" />
-      <Path d="M3 10h18" />
-      <Path d="m9 16 2 2 4-4" />
-    </Svg>
-  );
-}
-
 export function IconBulb(p: IconProps) {
   return (
     <Svg {...frameProps(p)}>
@@ -290,16 +278,6 @@ export function IconSprout(p: IconProps) {
   );
 }
 
-export function IconBarChart(p: IconProps) {
-  return (
-    <Svg {...frameProps(p)}>
-      <Path d="M12 20V10" />
-      <Path d="M18 20V4" />
-      <Path d="M6 20v-4" />
-    </Svg>
-  );
-}
-
 export function IconClock(p: IconProps) {
   return (
     <Svg {...frameProps(p)}>
@@ -322,14 +300,6 @@ export function IconPencil(p: IconProps) {
   return (
     <Svg {...frameProps(p)}>
       <Path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
-    </Svg>
-  );
-}
-
-export function IconMessage(p: IconProps) {
-  return (
-    <Svg {...frameProps(p)}>
-      <Path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
     </Svg>
   );
 }
@@ -449,15 +419,6 @@ export function IconDice(p: IconProps) {
   );
 }
 
-export function IconHome(p: IconProps) {
-  return (
-    <Svg {...frameProps(p)}>
-      <Path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-      <Path d="M9 22V12h6v10" />
-    </Svg>
-  );
-}
-
 export function IconWind(p: IconProps) {
   return (
     <Svg {...frameProps(p)}>
@@ -538,16 +499,6 @@ export function IconGlobe(p: IconProps) {
       <Circle cx="12" cy="12" r="10" />
       <Path d="M2 12h20" />
       <Path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-    </Svg>
-  );
-}
-
-export function IconDownload(p: IconProps) {
-  return (
-    <Svg {...frameProps(p)}>
-      <Path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-      <Path d="M7 10l5 5 5-5" />
-      <Path d="M12 15V3" />
     </Svg>
   );
 }
@@ -656,6 +607,17 @@ export function IconFaceTempted(p: IconProps) {
       <Path d="m8 15 1.3-1 1.4 1 1.3-1 1.4 1 1.3-1 1.3 1" />
       <Path d="M9 9h.01" />
       <Path d="M15 9h.01" />
+    </Svg>
+  );
+}
+
+// Show/hide password toggle (eye, slashed when hidden).
+export function EyeIcon({ open, color }: { open: boolean; color: string }) {
+  return (
+    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+      <Path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12z" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+      <Circle cx={12} cy={12} r={3} stroke={color} strokeWidth={1.8} />
+      {!open && <Path d="M4 4 L20 20" stroke={color} strokeWidth={1.8} strokeLinecap="round" />}
     </Svg>
   );
 }

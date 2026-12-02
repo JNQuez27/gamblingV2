@@ -7,12 +7,7 @@ import BirthdateField from '@/components/ui/BirthdateField';
 import OnboardingScaffold, { OnboardingCTA } from '@/components/onboarding/OnboardingScaffold';
 import { useAuth } from '@/hooks/useAuth';
 import { updateProfile } from '@/services/auth.service';
-
-const GENDERS = [
-  { value: 'male', label: 'Male' },
-  { value: 'female', label: 'Female' },
-  { value: 'prefer_not', label: 'Prefer not to say' },
-];
+import { GENDERS } from '@/utils/profileEdits';
 
 // Step 2 - basic demographics. Kept optional (skippable) but encouraged; the
 // birthdate/gender let the rest of the app tailor its guidance.

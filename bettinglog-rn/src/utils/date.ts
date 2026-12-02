@@ -52,6 +52,11 @@ export function shortMonthDay(d: Date): string {
   return `${MONTHS[d.getMonth()].slice(0, 3)} ${d.getDate()}`;
 }
 
+// "Sep 2026"
+export function shortMonthYear(d: Date): string {
+  return `${MONTHS[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`;
+}
+
 // "Wednesday, July 9"
 export function weekdayMonthDay(d: Date): string {
   return `${WEEKDAYS[d.getDay()]}, ${MONTHS[d.getMonth()]} ${d.getDate()}`;

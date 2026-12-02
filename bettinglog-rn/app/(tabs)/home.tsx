@@ -82,7 +82,6 @@ const MYTH = { label: 'MYTH vs FACT', Icon: IconBulb };
 const LOVE = { label: 'LOVE NOTE', Icon: IconHeart };
 const SMALL_BET = PAGCOR_REFERENCE_BETS.lottoTicket;
 type PriceLookup = (key: string) => LocalPrice | undefined;
-const peso0 = (n?: number) => `₱${Math.round(n ?? 0)}`;
 const inPlace = (p?: LocalPrice) => (p && p.areaName !== 'Philippines' ? ` in ${p.areaName}` : '');
 const REALITY_CHECKS: { label: string; Icon: typeof IconHeart; text: string | ((price: PriceLookup) => string) }[] = [
   { ...ASK, text: 'Your bet today could be your meal tonight. Which one do you really need more?' },
@@ -91,7 +90,7 @@ const REALITY_CHECKS: { label: string; Icon: typeof IconHeart; text: string | ((
     ...ASK,
     text: (price) => {
       const rice = price('rice_kg');
-      return `A kilo of rice${inPlace(rice)} is about ${peso0(rice?.price)}. How many kilos did your last bet cost you?`;
+      return `A kilo of rice${inPlace(rice)} is about ${peso(rice?.price ?? 0)}. How many kilos did your last bet cost you?`;
     },
   },
   { ...MYTH, text: 'Myth: "One big win will fix my money problems." Fact: gambling rarely fixes debt. More often, it makes it bigger.' },
@@ -100,7 +99,7 @@ const REALITY_CHECKS: { label: string; Icon: typeof IconHeart; text: string | ((
   {
     ...ASK,
     text: (price) =>
-      `Even ${peso0(price('jeepney_ride')?.price)} is a ride home. Is a bet you will most likely lose worth more than that?`,
+      `Even ${peso(price('jeepney_ride')?.price ?? 0)} is a ride home. Is a bet you will most likely lose worth more than that?`,
   },
   { ...MYTH, text: 'Myth: "If I keep playing, I\'ll win." Fact: the house earns from every bet. The longer you play, the more you lose.' },
   { ...ASK, text: 'Who at home is counting on the money in your pocket right now?' },

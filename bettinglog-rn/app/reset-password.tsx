@@ -12,21 +12,11 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
-import Svg, { Circle, Path } from 'react-native-svg';
 import { Colors } from '@/constants/colors';
+import { EyeIcon } from '@/components/ui/icons';
 import { beginPasswordRecovery, updatePassword } from '@/services/auth.service';
 import { passwordProblem } from '@/utils/profileEdits';
 import { PasswordRules } from '@/components/ui/PasswordRules';
-
-function EyeIcon({ open, color }: { open: boolean; color: string }) {
-  return (
-    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-      <Path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12z" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
-      <Circle cx={12} cy={12} r={3} stroke={color} strokeWidth={1.8} />
-      {!open && <Path d="M4 4 L20 20" stroke={color} strokeWidth={1.8} strokeLinecap="round" />}
-    </Svg>
-  );
-}
 
 type Phase = 'verifying' | 'ready' | 'error' | 'done';
 
